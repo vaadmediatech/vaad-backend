@@ -1,13 +1,11 @@
 import { ConfigModule } from '@nestjs/config';
 import {
-  Logger,
   MiddlewareConsumer,
   Module,
   NestModule,
   RequestMethod,
 } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
-import Redis from 'ioredis';
 import { AppController } from './app.controller';
 import { AdminModule } from './admin/admin.module';
 import { BillboardModule } from './billboard/billboard.module';
@@ -26,6 +24,9 @@ import { BlogModule } from './blog/blog.module';
 import { FileModule } from './file/file.module';
 import { NotificationModule } from './notification/notification.module';
 import { OrderModule } from './order/order.module';
+import { MediaPartnerIdModule } from './media-partner-id/media-partner-id.module';
+import { DiscountModule } from './discount/discount.module';
+import { ScheduleModule } from '@nestjs/schedule';
 
 const envFilePath =
   EnvTypeEnum.Production === process.env['NODE_ENV']
@@ -54,6 +55,10 @@ const envFilePath =
     FileModule,
     NotificationModule,
     OrderModule,
+    MediaPartnerIdModule,
+    DiscountModule,
+    ScheduleModule,
+    ScheduleModule.forRoot(),
   ],
   controllers: [AppController],
 })

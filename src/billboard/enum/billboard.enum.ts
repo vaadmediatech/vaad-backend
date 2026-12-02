@@ -218,3 +218,10 @@ export enum BillboardServiceCategory {
   TVAdvertising = 'TV Advertising',
   ConsultancyServices = 'Consultancy Services',
 }
+
+export enum BillBoardStatusEnum {
+  AVAILABLE = 'available',
+  RESERVED = 'reserved',
+  LIVE = 'live',
+  UNAVAILABLE = 'unavailable',
+}

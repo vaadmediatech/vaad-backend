@@ -13,7 +13,6 @@ export class CacheService {
     const redisInstance = new Redis(
       this.configService.getOrThrow<string>(EnvConfigEnum.REDIS_URL),
       {
-        tls: { rejectUnauthorized: false },
         maxRetriesPerRequest: null,
         enableReadyCheck: true,
       },

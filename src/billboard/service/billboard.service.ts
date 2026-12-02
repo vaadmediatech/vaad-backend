@@ -1,33 +1,47 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
 import { paginateResult } from '@app/util';
 import { PaginationDto } from '@app/util/pagination/dto/paginate.dto';
-import { SearchBillboardFilter } from '../dto/billboard.dto';
-import { InjectModel } from '@nestjs/mongoose';
-import { Billboard } from '../schema/billboard.schema';
-import { Model } from 'mongoose';
+import { MediaPartnerIdService } from 'src/media-partner-id/service/media-partner-id.service';
+import { DiscountService } from '../../discount/service/discount.service';
 import {
-  BillBoardOrientationEnum,
-  BillboardPrintProductType,
-  BillboardLandmark,
-  BillboardTargetAudience,
-  BillboardServiceCategory,
+  BillboardAvailability,
+  CreateAdminBillboardDto,
+  SearchBillboardFilter,
+} from '../dto/billboard.dto';
+import { mediaAndProductsTypes } from '../dto/media-type.dto';
+import { NigeriaStateCityMap } from '../dto/state-city.dto';
+import {
   BillBoardApprovalEnum,
   BillBoardFormatEnum,
-  BillBoardVisibilityEnum,
   BillBoardIlluminationEnum,
+  BillBoardOrientationEnum,
+  BillBoardVisibilityEnum,
+  BillboardLandmark,
+  BillboardPrintProductType,
+  BillboardServiceCategory,
+  BillboardTargetAudience,
 } from '../enum/billboard.enum';
-import { NigeriaStateCityMap } from '../dto/state-city.dto';
+import { Billboard } from '../schema/billboard.schema';
+import { getBoardStatus } from './board-status';
 import { FavoriteBillboardService } from './favorite-billboard.service';
-import { mediaAndProductsTypes } from '../dto/media-type.dto';
 
 @Injectable()
 export class BillboardService {
-  private readonly logger = new Logger(BillboardService.name);
   constructor(
     @InjectModel(Billboard.name)
     private readonly BillBoardModel: Model<Billboard>,
     private readonly favoriteBillboardService: FavoriteBillboardService,
+    private readonly mediaPartnerIdService: MediaPartnerIdService,
+    private readonly discountService: DiscountService,
   ) {}
+
   assets() {
     return {
       services: Object.values(BillboardServiceCategory),
@@ -46,6 +60,100 @@ export class BillboardService {
 
   async createBillboard(payload: Billboard) {
     return this.BillBoardModel.create(payload);
+  }
+
+  createAdminBillboard(dto: CreateAdminBillboardDto) {
+    return this.createBoard(dto, BillBoardApprovalEnum.Approved);
+  }
+
+  createPartnerBillboard(
+    dto: CreateAdminBillboardDto,
+    partnerAccountId: string,
+  ) {
+    return this.createBoard(
+      dto,
+      BillBoardApprovalEnum.PENDING,
+      partnerAccountId,
+    );
+  }
+
+  private async createBoard(
+    dto: CreateAdminBillboardDto,
+    approvalStatus: BillBoardApprovalEnum,
+    partnerAccountId?: string,
+  ) {
+    const products = mediaAndProductsTypes[dto.mediaType];
+
+    if (!products?.includes(dto.productType)) {
+      throw new BadRequestException(
+        'Product Name must belong to the selected Media Type.',
+      );
+    }
+
+    const state = dto.state.trim();
+    const city = dto.city.trim();
+    const cities = Object.prototype.hasOwnProperty.call(
+      NigeriaStateCityMap,
+      state,
+    )
+      ? NigeriaStateCityMap[state]
+      : undefined;
+
+    if (!cities?.includes(city)) {
+      throw new BadRequestException('City must belong to the selected State.');
+    }
+
+    const now = new Date();
+    let availableDate = now;
+
+    if (dto.availability === BillboardAvailability.LATER) {
+      availableDate = new Date(dto.availableDate ?? '');
+
+      if (!(availableDate.getTime() > now.getTime())) {
+        throw new BadRequestException(
+          'Select a valid future availability date.',
+        );
+      }
+    }
+
+    const partnerCode = await this.mediaPartnerIdService.findByCode(
+      dto.partnerId,
+    );
+
+    if (
+      approvalStatus === BillBoardApprovalEnum.PENDING &&
+      (!partnerAccountId ||
+        partnerCode.mediaPartnerId?.toString() !== partnerAccountId)
+    ) {
+      throw new ForbiddenException(
+        'This media partner ID is not assigned to your account.',
+      );
+    }
+
+    const discount = dto.discountId
+      ? await this.discountService.findById(dto.discountId)
+      : undefined;
+
+    return this.BillBoardModel.create({
+      partnerId: partnerCode.code,
+      availableDate,
+      approvalStatus,
+      mediaType: dto.mediaType,
+      productType: dto.productType,
+      discountId: discount?._id,
+      price: dto.price,
+      locationAddress: dto.locationAddress.trim(),
+      landmark: dto.landmark.trim(),
+      state,
+      city,
+      illumination: dto.illumination,
+      format: dto.format,
+      dimension: 'feet',
+      width: dto.width,
+      height: dto.height,
+      photos: dto.photos ?? [],
+      description: dto.description?.trim(),
+    });
   }
 
   async updateBillboard(id: string, payload: Partial<Billboard>) {
@@ -69,7 +177,7 @@ export class BillboardService {
   async addFavoritesToBillboards(
     data: Billboard[],
     userId?: string,
-  ): Promise<any> {
+  ): Promise<Billboard[]> {
     let favorites: string[] = [];
 
     if (userId) {
@@ -78,9 +186,10 @@ export class BillboardService {
       favorites = userFav.favorites;
     }
 
-    return data.map((item: any) => {
-      item.favorite = favorites.includes(item._id.toString());
-      return item;
+    return data.map((item) => {
+      const board = item as Billboard & { _id: { toString(): string } };
+      board.favorite = favorites.includes(board._id.toString());
+      return board;
     });
   }
 
@@ -89,66 +198,67 @@ export class BillboardService {
     pg: PaginationDto = { page: 1, limit: 10 },
     userId?: string,
   ) {
-    const filter = {};
+    const filter: Record<string, unknown> = {};
+    const rate: { $gte?: number; $lte?: number } = {};
 
-    if ('maxRate' in query && query.maxRate !== undefined) {
-      filter['rate'] = { $lte: query.maxRate };
+    if (query.maxRate !== undefined) {
+      rate.$lte = query.maxRate;
     }
 
-    if ('minRate' in query && query.minRate !== undefined) {
-      filter['rate'] = { ...filter['rate'], $gte: query.minRate };
+    if (query.minRate !== undefined) {
+      rate.$gte = query.minRate;
     }
 
-    if ('partnerId' in query && query.partnerId !== undefined) {
-      filter['partnerId'] = query.partnerId;
+    if (rate.$gte !== undefined || rate.$lte !== undefined) {
+      filter.rate = rate;
     }
 
-    if ('locationAddress' in query && query.locationAddress !== undefined) {
-      filter['locationAddress'] = query.locationAddress;
+    if (query.partnerId !== undefined) {
+      filter.partnerId = query.partnerId;
     }
 
-    if ('state' in query && query.state !== undefined) {
-      filter['state'] = query.state;
+    if (query.locationAddress !== undefined) {
+      filter.locationAddress = query.locationAddress;
     }
 
-    if ('city' in query && query.city !== undefined) {
-      filter['city'] = query.city;
+    if (query.state !== undefined) {
+      filter.state = query.state;
     }
 
-    if ('landmark' in query && query.landmark !== undefined) {
-      filter['landmark'] = query.landmark;
+    if (query.city !== undefined) {
+      filter.city = query.city;
     }
 
-    if ('mediaTypes' in query && query.mediaTypes !== undefined) {
-      filter['mediaType'] = { $in: query.mediaTypes };
+    if (query.landmark !== undefined) {
+      filter.landmark = query.landmark;
     }
 
-    if ('orientations' in query && query.orientations !== undefined) {
-      filter['orientation'] = { $in: query.orientations };
+    if (query.mediaTypes !== undefined) {
+      filter.mediaType = { $in: query.mediaTypes };
     }
 
-    if ('printProductTypes' in query && query.printProductTypes !== undefined) {
-      filter['printProductType'] = { $in: query.printProductTypes };
+    if (query.printProductTypes !== undefined) {
+      filter.printProductType = { $in: query.printProductTypes };
     }
 
-    if ('targetAudiences' in query && query.targetAudiences !== undefined) {
-      filter['targetAudience'] = { $in: query.targetAudiences };
+    if (query.targetAudiences !== undefined) {
+      filter.targetAudience = { $in: query.targetAudiences };
     }
 
-    if ('serviceTypes' in query && query.serviceTypes !== undefined) {
-      filter['serviceType'] = { $in: query.serviceTypes };
+    if (query.serviceTypes !== undefined) {
+      filter.serviceType = { $in: query.serviceTypes };
     }
 
-    if ('height' in query && query.height !== undefined) {
-      filter['height'] = query.height;
+    if (query.height !== undefined) {
+      filter.height = query.height;
     }
 
-    if ('width' in query && query.width !== undefined) {
-      filter['width'] = query.width;
+    if (query.width !== undefined) {
+      filter.width = query.width;
     }
 
-    if ('units' in query && query.units !== undefined) {
-      filter['units'] = query.units;
+    if (query.units !== undefined) {
+      filter.units = query.units;
     }
 
     const response = await paginateResult<Billboard>(
@@ -158,12 +268,25 @@ export class BillboardService {
       [],
     );
 
-    response.foundItems = await this.addFavoritesToBillboards(
+    const boards = await this.addFavoritesToBillboards(
       response.foundItems,
       userId,
     );
+    const now = new Date();
 
-    return response;
+    return {
+      ...response,
+      foundItems: boards.map((board) => {
+        const row = board as Billboard & { toJSON?: () => Billboard };
+        const item = row.toJSON?.() ?? row;
+
+        return {
+          ...item,
+          favorite: row.favorite,
+          status: getBoardStatus(row.availableDate, now),
+        };
+      }),
+    };
   }
 
   analytics() {

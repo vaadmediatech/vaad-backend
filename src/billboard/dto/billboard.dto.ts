@@ -1,206 +1,226 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsArray,
-  IsBoolean,
+  IsDefined,
   IsEnum,
-  IsNotEmpty,
+  IsInt,
+  IsISO8601,
+  IsMongoId,
   IsNumber,
   IsOptional,
   IsPositive,
   IsString,
+  Matches,
+  Min,
+  ValidateIf,
 } from 'class-validator';
 import {
-  BillBoardOrientationEnum,
+  BillBoardFormatEnum,
+  BillBoardIlluminationEnum,
+  BillboardMediaTypeEnum,
   BillboardPrintProductType,
   BillboardServiceCategory,
   BillboardTargetAudience,
-  BillboardMediaTypeEnum,
 } from '../enum/billboard.enum';
 
-export class CreateBillboardDTO {
-  @ApiProperty()
+export enum BillboardAvailability {
+  NOW = 'NOW',
+  LATER = 'LATER',
+}
+
+export class CreateAdminBillboardDto {
+  @ApiProperty({ example: 'VAAD-MP-0049' })
   @IsString()
-  @IsNotEmpty()
-  partnerId: string;
+  @Matches(/\S/, { message: 'partnerId must not be blank' })
+  partnerId!: string;
 
-  @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  locationAddress: string;
+  @ApiProperty({ enum: BillboardAvailability })
+  @IsEnum(BillboardAvailability)
+  availability!: BillboardAvailability;
 
-  @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  description: string;
-
-  @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  state: string;
-
-  @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  city: string;
-
-  @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  landmark: string;
-
-  @ApiProperty()
-  @IsNumber()
-  @IsPositive()
-  @IsNotEmpty()
-  height: number;
-
-  @ApiProperty()
-  @IsNumber()
-  @IsPositive()
-  @IsNotEmpty()
-  width: number;
-
-  @ApiProperty()
-  @IsString()
-  @IsOptional()
-  units: string;
-
-  @ApiProperty()
-  @IsNumber()
-  @IsPositive()
-  @IsNotEmpty()
-  price: number;
-
-  @ApiProperty({ enum: BillboardPrintProductType })
-  @IsEnum(BillboardPrintProductType)
-  @IsNotEmpty()
-  printProductType: BillboardPrintProductType;
+  @ApiPropertyOptional({
+    description: 'Required for LATER. Send a timestamp with a timezone.',
+    example: '2026-12-15T00:00:00+01:00',
+  })
+  @ValidateIf(
+    (dto: CreateAdminBillboardDto) =>
+      dto.availability === BillboardAvailability.LATER ||
+      dto.availableDate !== undefined,
+  )
+  @IsDefined({ message: 'availableDate is required for LATER' })
+  @IsISO8601({ strict: true, strictSeparator: true })
+  @Matches(/T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:\d{2})$/, {
+    message: 'availableDate must include a time and timezone',
+  })
+  availableDate?: string;
 
   @ApiProperty({ enum: BillboardMediaTypeEnum })
   @IsEnum(BillboardMediaTypeEnum)
-  @IsNotEmpty()
-  mediaType: BillboardMediaTypeEnum;
+  mediaType!: BillboardMediaTypeEnum;
 
-  @ApiProperty({ enum: BillBoardOrientationEnum })
-  @IsEnum(BillBoardOrientationEnum)
-  @IsNotEmpty()
-  orientation: BillBoardOrientationEnum;
+  @ApiProperty({ example: '48 Sheet' })
+  @IsString()
+  @Matches(/\S/, { message: 'productType must not be blank' })
+  productType!: string;
 
-  @ApiProperty({ enum: BillboardTargetAudience, isArray: true })
-  @IsEnum(BillboardTargetAudience, { each: true })
-  @IsNotEmpty()
-  targetAudience: BillboardTargetAudience[];
+  @ApiProperty({ example: 250000 })
+  @IsNumber()
+  @IsPositive()
+  price!: number;
 
-  @ApiProperty({ type: [String] })
+  @ApiProperty({ example: 'Allen Avenue, Ikeja' })
+  @IsString()
+  @Matches(/\S/, { message: 'locationAddress must not be blank' })
+  locationAddress!: string;
+
+  @ApiProperty({ example: 'Allen Junction' })
+  @IsString()
+  @Matches(/\S/, { message: 'landmark must not be blank' })
+  landmark!: string;
+
+  @ApiProperty({ enum: BillBoardIlluminationEnum })
+  @IsEnum(BillBoardIlluminationEnum)
+  illumination!: BillBoardIlluminationEnum;
+
+  @ApiProperty({ enum: BillBoardFormatEnum })
+  @IsEnum(BillBoardFormatEnum)
+  format!: BillBoardFormatEnum;
+
+  @ApiProperty({ example: 'Ikeja' })
+  @IsString()
+  @Matches(/\S/, { message: 'city must not be blank' })
+  city!: string;
+
+  @ApiProperty({ example: 'Lagos' })
+  @IsString()
+  @Matches(/\S/, { message: 'state must not be blank' })
+  state!: string;
+
+  @ApiProperty({ description: 'Width in feet', example: 20 })
+  @IsNumber()
+  @IsPositive()
+  width!: number;
+
+  @ApiProperty({ description: 'Height in feet', example: 10 })
+  @IsNumber()
+  @IsPositive()
+  height!: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsMongoId()
+  discountId?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
   @IsArray()
   @IsString({ each: true })
-  @IsNotEmpty()
-  photos: string[];
+  @Matches(/\S/, { each: true, message: 'Photo references must not be blank' })
+  photos?: string[];
 
-  @ApiProperty({ type: [String] })
-  @IsArray()
-  @IsString({ each: true })
+  @ApiPropertyOptional({ description: 'Additional information from Step 2' })
   @IsOptional()
-  features: string[];
-
-  @ApiProperty()
-  @IsBoolean()
-  @IsOptional()
-  hotDeal: boolean;
+  @IsString()
+  description?: string;
 }
 
 export class SearchBillboardFilter {
-  @ApiProperty()
-  @IsString()
+  @ApiPropertyOptional()
   @IsOptional()
-  partnerId: string;
-
-  @ApiProperty()
   @IsString()
-  @IsOptional()
-  locationAddress: string;
+  partnerId?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
-  @IsOptional()
-  state: string;
+  locationAddress?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
-  @IsOptional()
-  city: string;
+  state?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
-  @IsOptional()
-  landmark: string;
+  city?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  landmark?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   @IsPositive()
-  @IsOptional()
-  height: number;
+  height?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   @IsPositive()
-  @IsOptional()
-  width: number;
+  width?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
-  @IsOptional()
-  units: string;
+  units?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   @IsPositive()
-  @IsOptional()
-  maxRate: number;
+  maxRate?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   @IsPositive()
-  @IsOptional()
-  minRate: number;
+  minRate?: number;
 
-  @ApiProperty({ enum: BillboardPrintProductType })
-  @IsEnum(BillboardPrintProductType)
-  @IsArray()
+  @ApiPropertyOptional({ enum: BillboardPrintProductType, isArray: true })
   @IsOptional()
-  printProductTypes: BillboardPrintProductType[];
+  @IsArray()
+  @IsEnum(BillboardPrintProductType, { each: true })
+  printProductTypes?: BillboardPrintProductType[];
 
-  @ApiProperty({ enum: BillboardServiceCategory })
-  @IsEnum(BillboardServiceCategory)
-  @IsArray()
+  @ApiPropertyOptional({ enum: BillboardServiceCategory, isArray: true })
   @IsOptional()
-  serviceTypes: BillboardServiceCategory[];
+  @IsArray()
+  @IsEnum(BillboardServiceCategory, { each: true })
+  serviceTypes?: BillboardServiceCategory[];
 
-  @ApiProperty({ enum: BillboardMediaTypeEnum })
-  @IsEnum(BillboardMediaTypeEnum)
-  @IsArray()
+  @ApiPropertyOptional({ enum: BillboardMediaTypeEnum, isArray: true })
   @IsOptional()
-  mediaTypes: BillboardMediaTypeEnum[];
+  @IsArray()
+  @IsEnum(BillboardMediaTypeEnum, { each: true })
+  mediaTypes?: BillboardMediaTypeEnum[];
 
-  @ApiProperty({ enum: BillBoardOrientationEnum })
-  @IsEnum(BillBoardOrientationEnum)
-  @IsArray()
+  @ApiPropertyOptional({ enum: BillboardTargetAudience, isArray: true })
   @IsOptional()
-  orientations: BillBoardOrientationEnum[];
-
-  @ApiProperty({ enum: BillboardTargetAudience })
-  @IsEnum(BillboardTargetAudience)
   @IsArray()
-  @IsOptional()
-  targetAudiences: BillboardTargetAudience[];
+  @IsEnum(BillboardTargetAudience, { each: true })
+  targetAudiences?: BillboardTargetAudience[];
 }
 
 export class PaginationFilter {
-  @ApiProperty()
+  @ApiPropertyOptional({ default: 10, minimum: 1 })
   @IsOptional()
-  limit: number = 10;
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  limit = 10;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ default: 1, minimum: 1 })
   @IsOptional()
-  page: number = 1;
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page = 1;
 }

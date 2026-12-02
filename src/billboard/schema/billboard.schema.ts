@@ -1,90 +1,99 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { Schema as MongooseSchema, Types } from 'mongoose';
+import { transform } from '@app/util/general/function/pascal-case.function';
 import {
   BillBoardApprovalEnum,
   BillBoardFormatEnum,
   BillBoardIlluminationEnum,
-  BillBoardVisibilityEnum,
-} from './../enum/billboard.enum';
-import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import {
   BillBoardOrientationEnum,
-  BillboardPrintProductType,
+  BillBoardStatusEnum,
+  BillBoardVisibilityEnum,
   BillboardMediaTypeEnum,
+  BillboardPrintProductType,
 } from '../enum/billboard.enum';
-import { transform } from '@app/util/general/function/pascal-case.function';
 
 @Schema({ timestamps: true })
 export class Billboard {
-  @Prop({ trim: true, uppercase: true })
-  partnerId: string;
+  @Prop({ type: String, trim: true, uppercase: true })
+  partnerId?: string;
 
-  @Prop({ default: () => new Date() })
-  availableDate: Date;
-
-  @Prop({ type: String, required: true })
-  printProductType: BillboardPrintProductType;
+  @Prop({ type: Date, default: () => new Date() })
+  availableDate!: Date;
 
   @Prop({ type: String, required: true })
-  mediaType: BillboardMediaTypeEnum;
+  mediaType!: BillboardMediaTypeEnum;
 
-  @Prop({ default: 'meters' })
-  dimension: string;
+  @Prop({ type: String, trim: true })
+  productType?: string;
+
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Discount' })
+  discountId?: Types.ObjectId;
+
+  @Prop({ type: String })
+  printProductType?: BillboardPrintProductType;
+
+  @Prop({ type: String })
+  orientation?: BillBoardOrientationEnum;
+
+  @Prop({ type: String })
+  visibility?: BillBoardVisibilityEnum;
 
   @Prop({ type: String, required: true })
-  orientation: BillBoardOrientationEnum;
+  illumination!: BillBoardIlluminationEnum;
 
   @Prop({ type: String, required: true })
-  visibility: BillBoardVisibilityEnum;
+  format!: BillBoardFormatEnum;
 
-  @Prop({ type: String, required: true })
-  illumination: BillBoardIlluminationEnum;
+  @Prop({ type: String, trim: true })
+  description?: string;
 
-  @Prop({ type: String, required: true })
-  format: BillBoardFormatEnum;
+  @Prop({ type: String, transform })
+  locationAddress?: string;
 
-  @Prop({ required: true })
-  description: string;
+  @Prop({ type: String, transform })
+  landmark?: string;
 
-  @Prop({ transform })
-  locationAddress: string;
+  @Prop({ type: String, transform })
+  city?: string;
 
-  @Prop({ transform })
-  state: string;
+  @Prop({ type: String, transform })
+  state?: string;
 
-  @Prop({ transform })
-  city: string;
+  @Prop({ type: String, default: 'meters' })
+  dimension!: string;
 
-  @Prop({ transform })
-  landmark: string;
+  @Prop({ type: Number, required: true })
+  height!: number;
 
-  @Prop({ type: String, default: BillBoardApprovalEnum.DECLINED })
-  approvalStatus: BillBoardApprovalEnum;
+  @Prop({ type: Number })
+  width?: number;
 
-  @Prop({ required: true })
-  height: number;
+  @Prop({ type: String })
+  size?: string;
 
-  @Prop()
-  width: number;
-
-  @Prop()
-  size: string;
-
-  @Prop({ required: true })
-  price: number;
-
-  @Prop({ type: [String] })
-  photos: string[];
-
-  @Prop({ default: false })
-  hotDeal: boolean;
-
-  @Prop({ default: 5 })
-  rating: number;
-
-  @Prop()
-  favorite: boolean;
+  @Prop({ type: Number, required: true })
+  price!: number;
 
   @Prop({ type: [String], default: [] })
-  features: string[];
+  photos!: string[];
+
+  @Prop({ type: String, default: BillBoardApprovalEnum.DECLINED })
+  approvalStatus!: BillBoardApprovalEnum;
+
+  @Prop({ type: String, enum: Object.values(BillBoardStatusEnum) })
+  status?: BillBoardStatusEnum;
+
+  @Prop({ type: Boolean, default: false })
+  hotDeal!: boolean;
+
+  @Prop({ type: Number, default: 5 })
+  rating!: number;
+
+  @Prop({ type: Boolean })
+  favorite?: boolean;
+
+  @Prop({ type: [String], default: [] })
+  features!: string[];
 }
 
 export const BillboardSchema = SchemaFactory.createForClass(Billboard);
