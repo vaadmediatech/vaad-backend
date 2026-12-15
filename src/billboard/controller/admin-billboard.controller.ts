@@ -10,7 +10,7 @@ import {
   Query,
   ValidationPipe,
 } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags, ApiParam } from '@nestjs/swagger';
 import { Token } from '@app/util';
 import type { TokenDto } from '@app/util/auth/dto/token.dto';
 import { RolesEnum } from '@app/util/auth/enum/roles.enum';
@@ -19,21 +19,59 @@ import {
   PaginationFilter,
   SearchBillboardFilter,
 } from '../dto/billboard.dto';
-import { UpdateBillboardDTO } from '../dto/update-billboard.dto';
+import type { HydratedDocument } from 'mongoose';
+import { UpdateAdminBillboardDto } from '../dto/update-billboard.dto';
 import { Billboard } from '../schema/billboard.schema';
 import { getBoardStatus } from '../service/board-status';
 import { BillboardService } from '../service/billboard.service';
 import { BoardStatsService } from '../service/board-stats.service';
+import { FileService } from 'src/file/service/file.service';
+import { DiscountService } from 'src/discount/service/discount.service';
+import {
+  ApiAuth,
+  ApiAdminOnly,
+  ApiOk,
+  ApiCreated,
+  ApiBadRequest,
+  ApiNotFound,
+  ApiConflict,
+} from '@app/util/swagger/api-docs.decorators';
+import {
+  adminBoardExample,
+  analyticsExample,
+  boardSearchPageExample,
+  boardStatsExample,
+  createdBoardExample,
+  deletedBoardExample,
+  storedBoardExample,
+} from '../docs/billboard.examples';
 
 @ApiTags('Admin Billboards')
+@ApiAuth()
 @Controller('billboards/admins')
 export class AdminBillboardController {
   constructor(
     private readonly billboardService: BillboardService,
     private readonly boardStatsService: BoardStatsService,
+    private readonly fileService: FileService,
+    private readonly discountService: DiscountService,
   ) {}
 
   @Post()
+  @ApiOperation({
+    summary: 'Add a board',
+    description:
+      'Unknown fields are rejected. Returns the new board with its status.',
+  })
+  @ApiAdminOnly()
+  @ApiCreated('The new board', createdBoardExample)
+  @ApiBadRequest(
+    'Product Name must belong to the selected Media Type.',
+    'Select a valid future availability date.',
+    'Unknown state "Lagoss". Use a state from /billboards/assets.',
+    'City "Ikeja" does not belong to Abuja. When changing the state, send a city from that state too.',
+  )
+  @ApiNotFound('Media partner ID not found')
   async adminCreateBillboard(
     @Token() token: TokenDto,
     @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
@@ -70,29 +108,102 @@ export class AdminBillboardController {
   }
 
   @Patch('/:id')
-  adminUpdateBillboard(
+  @ApiOperation({
+    summary: 'Edit a board (Edit Details)',
+    description:
+      'Send only what changed; unknown fields are rejected. Returns the board as GET /billboards/admins/{id} does. Setting approvalStatus to Approved on a media partner\u2019s board needs that partner\u2019s registration approved first (PATCH /media-partners/admins/{id}/verification).',
+  })
+  @ApiAdminOnly()
+  @ApiParam({ name: 'id', description: 'Board id' })
+  @ApiOk('The board after the edit', adminBoardExample)
+  @ApiBadRequest(
+    'Product Name must belong to the selected Media Type.',
+    'Select a valid future availability date.',
+    'Unknown state "Lagoss". Use a state from /billboards/assets.',
+    'City "Ikeja" does not belong to Abuja. When changing the state, send a city from that state too.',
+    "Approve this media partner's registration before approving their boards",
+  )
+  @ApiNotFound('Billboard not found')
+  async adminUpdateBillboard(
+    @Token() token: TokenDto,
     @Param('id') id: string,
-    @Body() payload: UpdateBillboardDTO,
+    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    payload: UpdateAdminBillboardDto,
   ) {
-    return this.billboardService.updateBillboard(id, payload);
+    if (token?.data?.role !== RolesEnum.ADMIN) {
+      throw new ForbiddenException('Admin access required');
+    }
+
+    const board = await this.billboardService.updateAdminBillboard(id, payload);
+
+    return this.toAdminView(board);
   }
 
   @Delete('/:id')
-  deleteBillboard(@Param('id') id: string) {
+  @ApiOperation({
+    summary: 'Delete a board',
+    description:
+      '409 while the board has an unpaid or confirmed booking that has not ended. Also removes it from carts and favourites.',
+  })
+  @ApiAdminOnly()
+  @ApiParam({ name: 'id', description: 'Board id' })
+  @ApiOk('Deleted; also removed from carts and favourites', deletedBoardExample)
+  @ApiNotFound('Billboard not found')
+  @ApiConflict(
+    'This board has an active or upcoming booking, so it can’t be deleted. Cancel the booking or wait until it ends.',
+  )
+  deleteBillboard(@Token() token: TokenDto, @Param('id') id: string) {
+    if (token?.data?.role !== RolesEnum.ADMIN) {
+      throw new ForbiddenException('Admin access required');
+    }
+
     return this.billboardService.deleteBillboard(id);
   }
 
   @Post('/partners')
+  @ApiOperation({
+    summary: 'Create a board for a partner (legacy)',
+    description:
+      'No admin check and no validation. Prefer POST /billboards/admins.',
+  })
+  @ApiCreated('The saved board document', storedBoardExample)
   partnerCreateBillboard(@Body() payload: Billboard) {
     return this.billboardService.createBillboard(payload);
   }
 
+  @Get()
+  @ApiOperation({
+    summary: 'The Boards table (paged)',
+    description: 'Same as /billboards/admins/search.',
+  })
+  @ApiAdminOnly()
+  @ApiOk('One page of boards', boardSearchPageExample)
+  @ApiBadRequest()
+  listBillboards(
+    @Query() payload: SearchBillboardFilter,
+    @Query() pg: PaginationFilter,
+    @Token() token: TokenDto,
+  ) {
+    return this.searchBillboards(payload, pg, token);
+  }
+
   @Get('/search')
+  @ApiOperation({
+    summary: 'Search boards (paged)',
+    description: 'Includes boards not approved yet.',
+  })
+  @ApiAdminOnly()
+  @ApiOk('One page of boards', boardSearchPageExample)
+  @ApiBadRequest()
   searchBillboards(
     @Query() payload: SearchBillboardFilter,
     @Query() pg: PaginationFilter,
     @Token() token: TokenDto,
   ) {
+    if (token?.data?.role !== RolesEnum.ADMIN) {
+      throw new ForbiddenException('Admin access required');
+    }
+
     return this.billboardService.searchBillboards(
       payload,
       pg,
@@ -101,11 +212,27 @@ export class AdminBillboardController {
   }
 
   @Get('/analytics')
+  @ApiOperation({
+    summary: 'Board counts for analytics (placeholder)',
+    description:
+      'Returns fixed sample numbers, not real counts. Use /billboards/admins/stats.',
+  })
+  @ApiOk('Fixed sample numbers', analyticsExample)
   billboardAnalytics() {
     return this.billboardService.analytics();
   }
 
   @Get('stats')
+  @ApiOperation({
+    summary: 'Boards page cards',
+    description:
+      'Total, available, reserved and live boards, each compared to last week.',
+  })
+  @ApiAdminOnly()
+  @ApiOk(
+    'Each card: count now, count 7 days ago, and the change in percent (null when last week was 0)',
+    boardStatsExample,
+  )
   getBoardStats(@Token() token: TokenDto) {
     if (token?.data?.role !== RolesEnum.ADMIN) {
       throw new ForbiddenException('Admin access required');
@@ -115,11 +242,31 @@ export class AdminBillboardController {
   }
 
   @Get('/:id')
+  @ApiOperation({
+    summary: 'One board, for the details page and Edit Details form',
+    description:
+      'price is the normal price; discountedPrice is what customers pay now. Photos are signed links.',
+  })
+  @ApiParam({ name: 'id', description: 'Board id' })
+  @ApiOk('Any signed-in user can read this (no admin check)', adminBoardExample)
+  @ApiNotFound('Billboard not found')
   async oneBillboard(@Param('id') id: string) {
     const board = await this.billboardService.getOneBillboard(id);
+    return this.toAdminView(board);
+  }
+
+  /** The board as the admin details page and Edit Details form read it. */
+  private async toAdminView(board: HydratedDocument<Billboard>) {
+    const json = board.toJSON();
+    // `price` stays the normal price, so the Edit Details form saves it back
+    // unchanged; discountedPrice is what customers pay right now.
+    const [pricing] = await this.discountService.priceBoards([board]);
 
     return {
-      ...board.toJSON(),
+      ...json,
+      ...pricing,
+      // Stored photo URLs point at a private bucket; return signed ones.
+      photos: await this.fileService.toReadableUrls(json.photos),
       status: getBoardStatus(board.availableDate),
     };
   }

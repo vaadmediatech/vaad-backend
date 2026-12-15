@@ -1,3 +1,8 @@
+import { TransactionService } from 'src/transaction/service/transaction.service';
+import { CampaignReportService } from './campaign-report.service';
+import { AdminBookingService } from './admin-booking.service';
+import { CartService } from './cart.service';
+import { ActivityService } from 'src/activity/service/activity.service';
 import { ForbiddenException } from '@nestjs/common';
 import { Model } from 'mongoose';
 import { RolesEnum } from '@app/util/auth/enum/roles.enum';
@@ -8,6 +13,8 @@ import { Booking } from '../schema/booking.schema';
 import { Order } from '../schema/order.schema';
 import { OrderService } from './order.service';
 import { PaymentService } from './payment.service';
+
+const transactions = { start: jest.fn().mockResolvedValue(undefined) };
 
 jest.mock('src/billboard/service/billboard.service', () => ({
   BillboardService: class {},
@@ -25,6 +32,9 @@ describe('Weekly booking comparison', () => {
       {} as BillboardService,
       {} as PaymentService,
       { countDocuments } as unknown as Model<Booking>,
+      { record: jest.fn() } as unknown as ActivityService,
+      {} as CartService,
+      transactions as unknown as TransactionService,
     );
   });
 
@@ -79,7 +89,11 @@ describe('Weekly booking comparison', () => {
   });
 
   it('allows admins and rejects other roles before querying', async () => {
-    const controller = new AdminOrderController(service);
+    const controller = new AdminOrderController(
+      service,
+      {} as AdminBookingService,
+      {} as CampaignReportService,
+    );
     const analytics = jest
       .spyOn(service, 'getWeeklyBookingComparison')
       .mockResolvedValue({} as never);

@@ -1,4 +1,9 @@
-import { Logger, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Logger,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Admin } from '../schema/admin.schema';
 import { ClientSession, Model, QueryFilter } from 'mongoose';
@@ -10,13 +15,25 @@ export class AdminService {
   constructor(@InjectModel(Admin.name) readonly AdminModel: Model<Admin>) {}
 
   async createUser(admin: Partial<Admin>, session?: ClientSession) {
-    const newAdmin = await this.AdminModel.findOneAndUpdate(
-      { email: admin?.email?.toLowerCase() },
-      { $set: admin },
-      { upsert: true, returnDocument: 'after', session },
-    );
-
-    return newAdmin;
+    const email = admin?.email?.trim().toLowerCase();
+    // Never update an existing account here: signing up again with someone's
+    // email must not replace their details or password.
+    if (await this.AdminModel.exists({ email })) {
+      throw new ConflictException('An account with this email already exists');
+    }
+    try {
+      const [created] = await this.AdminModel.create([{ ...admin, email }], {
+        session,
+      });
+      return created;
+    } catch (error) {
+      if ((error as { code?: number }).code === 11000) {
+        throw new ConflictException(
+          'An account with this email already exists',
+        );
+      }
+      throw error;
+    }
   }
 
   async findOne(query: Partial<Admin & { id: string }>) {

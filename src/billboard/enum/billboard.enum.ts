@@ -181,35 +181,6 @@ export enum BillboardLandmark {
   Hospitality = 'Hospitality',
 }
 
-export enum BillboardTargetAudience {
-  // General Consumer Segments
-  MassMarket = 'Mass Market Consumers',
-  Households = 'Households',
-  Individuals = 'Individuals',
-  YouthAndStudents = 'Youth & Students',
-
-  // Professional & Decision Makers
-  KeyDecisionMakers = 'Key Decision Makers',
-  HouseholdBuyers = 'Household Buyers',
-  WorkingProfessionors = 'Working Professionals',
-
-  // B2B & Trade
-  TradeRetailChannel = 'Trade & Retail Channel (B2B Audience)',
-  DistributorsAndRetailers = 'Distributors & Retailers',
-
-  // Economic Segments
-  LowIncome = 'Low-Income Consumers',
-  MiddleIncome = 'Middle-Income Consumers',
-  HighIncome = 'High-Income Consumers',
-  UrbanConsumers = 'Urban Consumers',
-
-  //Location
-  HighTrafficLocations = 'High-traffic locations (markets, bus stops, junctions)',
-  RetailOutlets = 'Retail outlets',
-  TransitRoutes = 'Transit routes',
-  MajorMarkets = 'Major markets',
-}
-
 export enum BillboardServiceCategory {
   OutdoorAdvertising = 'Outdoor Advertising',
   Prints = 'Prints',

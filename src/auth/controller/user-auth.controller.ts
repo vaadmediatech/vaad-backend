@@ -25,7 +25,6 @@ import {
   Token,
 } from '../../../libs/util/src';
 import type { TokenDto } from '../../../libs/util/src/auth/dto/token.dto';
-import mongoose from 'mongoose';
 import { OtpService } from '../../../libs/util/src/otp/services/otp.service';
 import { OtpTypeEnum } from '@app/util/otp/dto/otp.dto';
 import { UserStatusEnum } from 'src/users/dto/user.dto';
@@ -35,6 +34,7 @@ import type { Response } from 'express';
 import { addCookieResponse } from '../helper/add-cookies.helper';
 import { Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
+import { ApiAuth } from '@app/util/swagger/api-docs.decorators';
 
 const role = RolesEnum.USER;
 
@@ -120,21 +120,6 @@ export class AuthController {
     }
   }
 
-  @Post('/verify-email')
-  async verifySignUpEmail(@Body() { password, ...signUpData }: UserSingUpDto) {
-    const session = await mongoose.startSession();
-    return session.withTransaction(async () => {
-      const user = await this.userService.createUser(signUpData, session);
-
-      const tokens = await this.authService.signUp(
-        user._id.toString(),
-        password,
-      );
-
-      return { profile: user, ...tokens };
-    });
-  }
-
   @Post('/forget-password')
   async forgetPassword(@Body() { email }: ForgetPasswordDto) {
     try {
@@ -209,6 +194,7 @@ export class AuthController {
   }
 
   @Post('/reset-password')
+  @ApiAuth()
   async resetPassword(
     @Body() { password }: ResetPasswordDto,
     @Token() { identifier }: TokenDto,

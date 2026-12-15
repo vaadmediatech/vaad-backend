@@ -1,16 +1,22 @@
+import { CampaignReportService } from '../service/campaign-report.service';
 import { ForbiddenException, ParseEnumPipe } from '@nestjs/common';
 import { RolesEnum } from '@app/util/auth/enum/roles.enum';
 import type { TokenDto } from '@app/util/auth/dto/token.dto';
 import { BookingPeriodEnum } from '../enum/order.enum';
 import { OrderService } from '../service/order.service';
 import { AdminOrderController } from './admin-order.controller';
+import { AdminBookingService } from '../service/admin-booking.service';
 
 describe('Admin booking totals', () => {
   const token = (role: RolesEnum) => ({ data: { role } }) as TokenDto;
   const getBookingTotals = jest.fn().mockResolvedValue({ groups: [] });
-  const controller = new AdminOrderController({
-    getBookingTotals,
-  } as unknown as OrderService);
+  const controller = new AdminOrderController(
+    {
+      getBookingTotals,
+    } as unknown as OrderService,
+    {} as AdminBookingService,
+    {} as CampaignReportService,
+  );
 
   beforeEach(() => getBookingTotals.mockClear());
 

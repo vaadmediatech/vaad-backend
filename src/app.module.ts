@@ -27,6 +27,10 @@ import { OrderModule } from './order/order.module';
 import { MediaPartnerIdModule } from './media-partner-id/media-partner-id.module';
 import { DiscountModule } from './discount/discount.module';
 import { ScheduleModule } from '@nestjs/schedule';
+import { DashboardModule } from './dashboard/dashboard.module';
+import { TransactionModule } from './transaction/transaction.module';
+import { ExpenseModule } from './expense/expense.module';
+import { CustomerModule } from './customer/customer.module';
 
 const envFilePath =
   EnvTypeEnum.Production === process.env['NODE_ENV']
@@ -57,6 +61,10 @@ const envFilePath =
     OrderModule,
     MediaPartnerIdModule,
     DiscountModule,
+    DashboardModule,
+    TransactionModule,
+    ExpenseModule,
+    CustomerModule,
     ScheduleModule,
     ScheduleModule.forRoot(),
   ],
@@ -91,6 +99,10 @@ export class AppModule implements NestModule {
         },
         { path: '/auth/media-partners/login', method: RequestMethod.POST },
         {
+          path: '/auth/media-partners/resend-verification',
+          method: RequestMethod.POST,
+        },
+        {
           path: '/auth/media-partners/forget-password',
           method: RequestMethod.POST,
         },
@@ -118,6 +130,8 @@ export class AppModule implements NestModule {
         { path: '/blogs/:id', method: RequestMethod.GET },
         { path: '/blogs/:id/comments', method: RequestMethod.GET },
         { path: '/blogs/comments', method: RequestMethod.POST },
+        // Paystack calls this; it is checked by its signature instead.
+        { path: '/payments/webhook', method: RequestMethod.POST },
       )
       .forRoutes({
         path: '*',

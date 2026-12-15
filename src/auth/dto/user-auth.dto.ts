@@ -1,11 +1,12 @@
 import { ApiProperty, PickType } from '@nestjs/swagger';
 import {
+  Equals,
   IsBoolean,
   IsEmail,
   IsNotEmpty,
-  IsOptional,
   IsString,
   IsStrongPassword,
+  MaxLength,
 } from 'class-validator';
 
 export class UserSingUpDto {
@@ -84,61 +85,35 @@ export class LoginDto {
   password: string;
 }
 
+/** Media partner Get Started: name, email, password and terms. */
 export class MediaPartnerSingUpDto {
-  @ApiProperty({
-    example: 'John Doe',
-    description: 'The full name of the user',
-  })
+  @ApiProperty({ example: 'John Doe' })
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
   fullName: string;
 
-  @ApiProperty({
-    example: 'john.doe@example.com',
-    description: 'The email address of the user',
-  })
+  @ApiProperty({ example: 'john@skylinemedia.com' })
   @IsNotEmpty()
   @IsEmail()
   email: string;
 
   @ApiProperty({
     example: 'Password123!',
-    description: 'A strong password for the user',
+    description:
+      'At least 8 characters with upper and lower case, a number and a symbol. Check Confirm Password on the page.',
   })
   @IsStrongPassword()
   password: string;
 
-  @ApiProperty({ example: 'Lagos' })
-  @IsString()
-  @IsNotEmpty()
-  state: string;
-
-  @ApiProperty({ example: 'Epe' })
-  @IsString()
-  @IsNotEmpty()
-  city: string;
-
-  @ApiProperty({ example: 'Nigeria' })
-  @IsString()
-  @IsNotEmpty()
-  country: string;
-
-  @ApiProperty({ example: 'John Doe Enterprises' })
-  @IsString()
-  @IsNotEmpty()
-  businessName: string;
-
-  @ApiProperty({ example: 'https://example.com/logo.png' })
-  @IsString()
-  @IsOptional()
-  logo: string;
-
   @ApiProperty({
     example: true,
-    description: 'Whether the user accepts terms and conditions',
+    description: 'The terms checkbox; must be true',
   })
-  @IsNotEmpty()
-  @IsString()
-  termsAndCondition: string;
+  @Equals(true, {
+    message: 'Agree to the Terms and Conditions and Privacy Policy',
+  })
+  termsAndConditions: boolean;
 }
 
 export class RefreshTokenDto {

@@ -13,17 +13,24 @@ import { AdminBillboardController } from './controller/admin-billboard.controlle
 import { BillboardEmailTemplate } from './template/billboard.template';
 import { MediaPartnerIdModule } from 'src/media-partner-id/media-partner-id.module';
 import { DiscountModule } from 'src/discount/discount.module';
+import { FileModule } from 'src/file/file.module';
+import { Booking, BookingSchema } from 'src/order/schema/booking.schema';
+import { Cart, CartSchema } from 'src/order/schema/cart.schema';
 import {
   BoardStatsSnapshot,
   BoardStatsSnapshotSchema,
 } from './schema/board-stats-snapshot.schema';
 import { BoardStatsService } from './service/board-stats.service';
+import { ActivityModule } from 'src/activity/activity.module';
 
 @Module({
+  // Order matters: the prefixed controllers must register before
+  // BillboardController, whose GET /billboards/:id would otherwise
+  // swallow paths like /billboards/admins.
   controllers: [
-    BillboardController,
     AdminBillboardController,
     MediaPartnerBillboardController,
+    BillboardController,
   ],
   providers: [
     BillboardService,
@@ -31,15 +38,20 @@ import { BoardStatsService } from './service/board-stats.service';
     BillboardEmailTemplate,
     BoardStatsService,
   ],
-  exports: [BillboardService],
+  exports: [BillboardService, BoardStatsService],
   imports: [
     MongooseModule.forFeature([
       { name: Billboard.name, schema: BillboardSchema },
       { name: FavoriteBillboard.name, schema: FavoriteBillboardSchema },
       { name: BoardStatsSnapshot.name, schema: BoardStatsSnapshotSchema },
+      // Read on delete: active bookings block it; carts are cleaned up.
+      { name: Booking.name, schema: BookingSchema },
+      { name: Cart.name, schema: CartSchema },
     ]),
     MediaPartnerIdModule,
     DiscountModule,
+    FileModule,
+    ActivityModule,
   ],
 })
 export class BillboardModule {}

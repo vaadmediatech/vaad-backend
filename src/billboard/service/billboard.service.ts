@@ -1,11 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { HydratedDocument, isValidObjectId, Model } from 'mongoose';
+import { FileService } from 'src/file/service/file.service';
 import { paginateResult } from '@app/util';
 import { PaginationDto } from '@app/util/pagination/dto/paginate.dto';
 import { MediaPartnerIdService } from 'src/media-partner-id/service/media-partner-id.service';
@@ -15,6 +17,12 @@ import {
   CreateAdminBillboardDto,
   SearchBillboardFilter,
 } from '../dto/billboard.dto';
+import { UpdateAdminBillboardDto } from '../dto/update-billboard.dto';
+import { ActivityService } from 'src/activity/service/activity.service';
+import {
+  ActivityEntityEnum,
+  ActivityTypeEnum,
+} from 'src/activity/enum/activity.enum';
 import { mediaAndProductsTypes } from '../dto/media-type.dto';
 import { NigeriaStateCityMap } from '../dto/state-city.dto';
 import {
@@ -22,14 +30,18 @@ import {
   BillBoardFormatEnum,
   BillBoardIlluminationEnum,
   BillBoardOrientationEnum,
+  BillBoardStatusEnum,
   BillBoardVisibilityEnum,
   BillboardLandmark,
   BillboardPrintProductType,
   BillboardServiceCategory,
-  BillboardTargetAudience,
 } from '../enum/billboard.enum';
+import { OPEN_BOOKING_STATUSES } from 'src/order/enum/order.enum';
+import { Booking } from 'src/order/schema/booking.schema';
+import { Cart } from 'src/order/schema/cart.schema';
 import { Billboard } from '../schema/billboard.schema';
-import { getBoardStatus } from './board-status';
+import { FavoriteBillboard } from '../schema/favorite-billboard.schema';
+import { bookingBlockReason, daysUntil, getBoardStatus } from './board-status';
 import { FavoriteBillboardService } from './favorite-billboard.service';
 
 @Injectable()
@@ -37,10 +49,35 @@ export class BillboardService {
   constructor(
     @InjectModel(Billboard.name)
     private readonly BillBoardModel: Model<Billboard>,
+    @InjectModel(Booking.name)
+    private readonly BookingModel: Model<Booking>,
+    @InjectModel(Cart.name)
+    private readonly CartModel: Model<Cart>,
+    @InjectModel(FavoriteBillboard.name)
+    private readonly FavoriteModel: Model<FavoriteBillboard>,
     private readonly favoriteBillboardService: FavoriteBillboardService,
     private readonly mediaPartnerIdService: MediaPartnerIdService,
     private readonly discountService: DiscountService,
+    private readonly fileService: FileService,
+    private readonly activityService: ActivityService,
   ) {}
+
+  /** Adds a board event to the admin Activity History. */
+  private recordBoardActivity(
+    type: ActivityTypeEnum,
+    board: HydratedDocument<Billboard>,
+    status?: string,
+  ) {
+    return this.activityService.record({
+      type,
+      description: board.productType || board.mediaType || 'Billboard',
+      subDescription:
+        [board.city, board.state].filter(Boolean).join(', ') || undefined,
+      status,
+      entityType: ActivityEntityEnum.BILLBOARD,
+      entityId: board._id,
+    });
+  }
 
   assets() {
     return {
@@ -50,7 +87,6 @@ export class BillboardService {
       printProductType: Object.values(BillboardPrintProductType),
       landmarks: Object.values(BillboardLandmark),
       statesAndCites: NigeriaStateCityMap,
-      targetAudience: Object.values(BillboardTargetAudience),
       format: Object.values(BillBoardFormatEnum),
       approvalStatus: Object.values(BillBoardApprovalEnum),
       visibility: Object.values(BillBoardVisibilityEnum),
@@ -59,7 +95,13 @@ export class BillboardService {
   }
 
   async createBillboard(payload: Billboard) {
-    return this.BillBoardModel.create(payload);
+    const board = await this.BillBoardModel.create(payload);
+    await this.recordBoardActivity(
+      ActivityTypeEnum.BILLBOARD_ADDED,
+      board,
+      getBoardStatus(board.availableDate),
+    );
+    return board;
   }
 
   createAdminBillboard(dto: CreateAdminBillboardDto) {
@@ -92,29 +134,12 @@ export class BillboardService {
 
     const state = dto.state.trim();
     const city = dto.city.trim();
-    const cities = Object.prototype.hasOwnProperty.call(
-      NigeriaStateCityMap,
-      state,
-    )
-      ? NigeriaStateCityMap[state]
-      : undefined;
+    assertCityInState(state, city);
 
-    if (!cities?.includes(city)) {
-      throw new BadRequestException('City must belong to the selected State.');
-    }
-
-    const now = new Date();
-    let availableDate = now;
-
-    if (dto.availability === BillboardAvailability.LATER) {
-      availableDate = new Date(dto.availableDate ?? '');
-
-      if (!(availableDate.getTime() > now.getTime())) {
-        throw new BadRequestException(
-          'Select a valid future availability date.',
-        );
-      }
-    }
+    const availableDate = resolveAvailableDate(
+      dto.availability,
+      dto.availableDate,
+    );
 
     const partnerCode = await this.mediaPartnerIdService.findByCode(
       dto.partnerId,
@@ -134,7 +159,7 @@ export class BillboardService {
       ? await this.discountService.findById(dto.discountId)
       : undefined;
 
-    return this.BillBoardModel.create({
+    const board = await this.BillBoardModel.create({
       partnerId: partnerCode.code,
       availableDate,
       approvalStatus,
@@ -154,23 +179,265 @@ export class BillboardService {
       photos: dto.photos ?? [],
       description: dto.description?.trim(),
     });
+
+    await this.recordBoardActivity(
+      ActivityTypeEnum.BILLBOARD_ADDED,
+      board,
+      getBoardStatus(board.availableDate),
+    );
+    return board;
   }
 
   async updateBillboard(id: string, payload: Partial<Billboard>) {
+    if (!isValidObjectId(id)) {
+      throw new NotFoundException('Billboard not found');
+    }
+
+    // Changing either half of the location must leave a valid pair, so
+    // check the new value against the board's current other half.
+    if (payload.state !== undefined || payload.city !== undefined) {
+      const current = await this.BillBoardModel.findById(id)
+        .select('state city')
+        .orFail(new NotFoundException('Billboard not found'));
+
+      const state = (payload.state ?? current.state ?? '').trim();
+      const city = (payload.city ?? current.city ?? '').trim();
+      assertCityInState(state, city);
+
+      payload = { ...payload, state, city };
+    }
+
     return this.BillBoardModel.findByIdAndUpdate(id, payload, {
       returnDocument: 'after',
-    });
+    }).orFail(new NotFoundException('Billboard not found'));
   }
 
+  /**
+   * The admin Edit Details form. Applies only the fields sent, and checks
+   * each against the same rules as create, pairing it with the board's
+   * current value where a rule spans two fields (media/product, state/city).
+   */
+  async updateAdminBillboard(id: string, dto: UpdateAdminBillboardDto) {
+    const board = await this.getOneBillboard(id);
+
+    // A partner's boards go live only once the partner is verified.
+    if (
+      dto.approvalStatus === BillBoardApprovalEnum.Approved &&
+      board.approvalStatus !== BillBoardApprovalEnum.Approved &&
+      !(await this.mediaPartnerIdService.isPartnerVerified(board.partnerId))
+    ) {
+      throw new BadRequestException(
+        "Approve this media partner's registration before approving their boards",
+      );
+    }
+    const set: Partial<Billboard> = {};
+    const unset: Record<string, 1> = {};
+
+    if (dto.mediaType !== undefined || dto.productType !== undefined) {
+      const mediaType = dto.mediaType ?? board.mediaType;
+      const productType = (dto.productType ?? board.productType ?? '').trim();
+      const products = (mediaAndProductsTypes as Record<string, string[]>)[
+        mediaType
+      ];
+
+      if (!products?.includes(productType)) {
+        throw new BadRequestException(
+          'Product Name must belong to the selected Media Type.',
+        );
+      }
+
+      set.mediaType = mediaType;
+      set.productType = productType;
+    }
+
+    if (dto.state !== undefined || dto.city !== undefined) {
+      const state = (dto.state ?? board.state ?? '').trim();
+      const city = (dto.city ?? board.city ?? '').trim();
+      assertCityInState(state, city);
+
+      set.state = state;
+      set.city = city;
+    }
+
+    if (dto.availability !== undefined) {
+      set.availableDate = resolveAvailableDate(
+        dto.availability,
+        dto.availableDate,
+      );
+    }
+
+    if (dto.partnerId !== undefined) {
+      const partnerCode = await this.mediaPartnerIdService.findByCode(
+        dto.partnerId,
+      );
+      set.partnerId = partnerCode.code;
+    }
+
+    if (dto.discountId === null) {
+      unset.discountId = 1;
+    } else if (dto.discountId !== undefined) {
+      const discount = await this.discountService.findById(dto.discountId);
+      set.discountId = discount._id;
+    }
+
+    if (dto.locationAddress !== undefined) {
+      set.locationAddress = dto.locationAddress.trim();
+    }
+
+    if (dto.description !== undefined) {
+      const description = dto.description.trim();
+      if (description) set.description = description;
+      else unset.description = 1;
+    }
+
+    const plainFields = [
+      'price',
+      'landmark',
+      'visibility',
+      'illumination',
+      'format',
+      'width',
+      'height',
+      'approvalStatus',
+      'photos',
+    ] as const;
+
+    for (const field of plainFields) {
+      if (dto[field] !== undefined) {
+        (set as Record<string, unknown>)[field] = dto[field];
+      }
+    }
+
+    const updated = await this.BillBoardModel.findByIdAndUpdate(
+      id,
+      { $set: set, $unset: unset },
+      { returnDocument: 'after', runValidators: true },
+    ).orFail(new NotFoundException('Billboard not found'));
+
+    if (
+      dto.approvalStatus !== undefined &&
+      dto.approvalStatus !== board.approvalStatus
+    ) {
+      await this.recordBoardActivity(
+        ActivityTypeEnum.BILLBOARD_APPROVAL_CHANGED,
+        updated,
+        updated.approvalStatus,
+      );
+    }
+    return updated;
+  }
+
+  /**
+   * Permanently deletes a board, its uploaded files, and the cart and
+   * favourite entries that point at it. Refused while the board has a
+   * pending or confirmed booking that hasn't ended, so a live or upcoming
+   * campaign never loses its board.
+   */
   async deleteBillboard(id: string) {
-    return this.BillBoardModel.findByIdAndDelete(id).orFail(
+    const board = await this.getOneBillboard(id);
+    const boardId = board._id.toString();
+    const now = new Date();
+
+    const activeBooking = await this.BookingModel.exists({
+      billboard: boardId,
+      status: { $in: OPEN_BOOKING_STATUSES },
+      // Ends at startDate + durationInMonths; still running or upcoming.
+      $expr: {
+        $gte: [
+          {
+            $dateAdd: {
+              startDate: '$startDate',
+              unit: 'month',
+              amount: { $ifNull: ['$durationInMonths', 0] },
+            },
+          },
+          now,
+        ],
+      },
+    });
+
+    if (activeBooking) {
+      throw new ConflictException(
+        'This board has an active or upcoming booking, so it can’t be ' +
+          'deleted. Cancel the booking or wait until it ends.',
+      );
+    }
+
+    await this.BillBoardModel.deleteOne({ _id: board._id });
+    await this.recordBoardActivity(ActivityTypeEnum.BILLBOARD_DELETED, board);
+
+    await Promise.all([
+      this.CartModel.deleteMany({ billboard: boardId }),
+      this.FavoriteModel.updateMany(
+        { favorites: boardId },
+        { $pull: { favorites: boardId } },
+      ),
+    ]);
+
+    // Uploads are keyed by file name, so another board may use the same
+    // object; keep any file that is still referenced.
+    const photos = board.photos ?? [];
+    const stillUsed = new Set<string>(
+      photos.length
+        ? await this.BillBoardModel.distinct('photos', {
+            photos: { $in: photos },
+          })
+        : [],
+    );
+    await this.fileService.deleteStoredFiles(
+      photos.filter((url) => !stillUsed.has(url)),
+    );
+
+    return { id: boardId, deleted: true };
+  }
+
+  async getOneBillboard(id: string) {
+    if (!isValidObjectId(id)) {
+      throw new NotFoundException('Billboard not found');
+    }
+
+    return this.BillBoardModel.findById(id).orFail(
       new NotFoundException('Billboard not found'),
     );
   }
 
-  async getOneBillboard(id: string) {
-    return this.BillBoardModel.findById(id).orFail(
-      new NotFoundException('Billboard not found'),
+  /**
+   * One board as the board details page shows it: see presentBoards.
+   */
+  async getOneBillboardWithPricing(id: string) {
+    const board = await this.getOneBillboard(id);
+    const [shown] = await this.presentBoards([board]);
+    return shown;
+  }
+
+  /**
+   * Boards as customers see them, in the same order:
+   * - price, discountedPrice, discount (see DiscountService.priceBoards)
+   * - currentPrice: what one month costs now, which is what orders charge
+   * - photos: signed URLs, since the bucket is private
+   * - status ("Available" or not, i.e. "Coming soon") and availableInDays
+   * - bookable, and unavailableReason when it isn't: Book Now and Add to
+   *   Cart should be disabled for boards that aren't bookable
+   */
+  async presentBoards(boards: HydratedDocument<Billboard>[], now = new Date()) {
+    const pricing = await this.discountService.priceBoards(boards, now);
+
+    return Promise.all(
+      boards.map(async (board, index) => {
+        const item = board.toJSON();
+        const reason = bookingBlockReason(board, now);
+
+        return {
+          ...item,
+          ...pricing[index],
+          currentPrice: pricing[index].discountedPrice ?? pricing[index].price,
+          photos: await this.fileService.toReadableUrls(item.photos),
+          status: getBoardStatus(board.availableDate, now),
+          availableInDays: daysUntil(board.availableDate, now),
+          bookable: reason === null,
+          unavailableReason: reason,
+        };
+      }),
     );
   }
 
@@ -197,20 +464,52 @@ export class BillboardService {
     query: SearchBillboardFilter,
     pg: PaginationDto = { page: 1, limit: 10 },
     userId?: string,
+    options: { approvedOnly?: boolean } = {},
   ) {
     const filter: Record<string, unknown> = {};
-    const rate: { $gte?: number; $lte?: number } = {};
+
+    // Public search must never surface pending or declined boards.
+    if (options.approvedOnly) {
+      filter.approvalStatus = BillBoardApprovalEnum.Approved;
+    }
+
+    const now = new Date();
+
+    // The schema field is `price`; minRate/maxRate keep their old names
+    // so existing clients don't break.
+    const price: { $gte?: number; $lte?: number } = {};
 
     if (query.maxRate !== undefined) {
-      rate.$lte = query.maxRate;
+      price.$lte = query.maxRate;
     }
 
     if (query.minRate !== undefined) {
-      rate.$gte = query.minRate;
+      price.$gte = query.minRate;
     }
 
-    if (rate.$gte !== undefined || rate.$lte !== undefined) {
-      filter.rate = rate;
+    if (price.$gte !== undefined || price.$lte !== undefined) {
+      filter.price = price;
+    }
+
+    // Ticked pricing checkboxes: a board matches if it falls in any of them.
+    if (query.priceRanges?.length) {
+      filter.$or = query.priceRanges.map((range) => {
+        const [min, max] = range.split('-');
+        const bounds: { $gte?: number; $lte?: number } = {};
+        if (min) bounds.$gte = Number(min);
+        if (max) bounds.$lte = Number(max);
+        return { price: bounds };
+      });
+    }
+
+    // Both or neither ticked means no availability filter.
+    const availability = new Set(query.availability ?? []);
+    if (availability.size === 1) {
+      filter.availableDate = availability.has(BillBoardStatusEnum.AVAILABLE)
+        ? { $lte: now }
+        : // $not also matches boards with no availableDate, which
+          // getBoardStatus reports as unavailable.
+          { $not: { $lte: now } };
     }
 
     if (query.partnerId !== undefined) {
@@ -221,28 +520,28 @@ export class BillboardService {
       filter.locationAddress = query.locationAddress;
     }
 
-    if (query.state !== undefined) {
-      filter.state = query.state;
+    if (query.state?.length) {
+      filter.state = { $in: query.state };
     }
 
     if (query.city !== undefined) {
       filter.city = query.city;
     }
 
-    if (query.landmark !== undefined) {
-      filter.landmark = query.landmark;
+    if (query.landmark?.length) {
+      filter.landmark = { $in: query.landmark };
     }
 
     if (query.mediaTypes !== undefined) {
       filter.mediaType = { $in: query.mediaTypes };
     }
 
-    if (query.printProductTypes !== undefined) {
-      filter.printProductType = { $in: query.printProductTypes };
+    if (query.productTypes !== undefined) {
+      filter.productType = { $in: query.productTypes };
     }
 
-    if (query.targetAudiences !== undefined) {
-      filter.targetAudience = { $in: query.targetAudiences };
+    if (query.printProductTypes !== undefined) {
+      filter.printProductType = { $in: query.printProductTypes };
     }
 
     if (query.serviceTypes !== undefined) {
@@ -272,20 +571,26 @@ export class BillboardService {
       response.foundItems,
       userId,
     );
-    const now = new Date();
+    const pricing = await this.discountService.priceBoards(boards, now);
 
     return {
       ...response,
-      foundItems: boards.map((board) => {
-        const row = board as Billboard & { toJSON?: () => Billboard };
-        const item = row.toJSON?.() ?? row;
+      foundItems: await Promise.all(
+        boards.map(async (board, index) => {
+          const row = board as Billboard & { toJSON?: () => Billboard };
+          const item = row.toJSON?.() ?? row;
 
-        return {
-          ...item,
-          favorite: row.favorite,
-          status: getBoardStatus(row.availableDate, now),
-        };
-      }),
+          return {
+            ...item,
+            ...pricing[index],
+            // Stored photo URLs point at a private bucket; return signed ones.
+            photos: await this.fileService.toReadableUrls(item.photos),
+            favorite: row.favorite,
+            status: getBoardStatus(row.availableDate, now),
+            availableInDays: daysUntil(row.availableDate, now),
+          };
+        }),
+      ),
     };
   }
 
@@ -303,7 +608,69 @@ export class BillboardService {
     return this.BillBoardModel.find({ _id: { $in: ids } });
   }
 
+  /**
+   * Board id → what the board costs per month right now: the discounted
+   * price while a discount runs, otherwise the normal price.
+   */
+  async getCurrentPricesByIds(ids: string[]): Promise<Map<string, number>> {
+    const boards = await this.getBillboardsByIds(ids);
+    const pricing = await this.discountService.priceBoards(boards);
+
+    return new Map(
+      boards.map((board, index) => [
+        board._id.toString(),
+        pricing[index].discountedPrice ?? pricing[index].price,
+      ]),
+    );
+  }
+
   async getPartnerIds() {
     return this.BillBoardModel.distinct('partnerId');
+  }
+}
+
+/** NOW is the current time; LATER must be a valid date in the future. */
+function resolveAvailableDate(
+  availability: BillboardAvailability,
+  availableDate: string | undefined,
+): Date {
+  const now = new Date();
+
+  if (availability !== BillboardAvailability.LATER) {
+    return now;
+  }
+
+  const date = new Date(availableDate ?? '');
+
+  if (!(date.getTime() > now.getTime())) {
+    throw new BadRequestException('Select a valid future availability date.');
+  }
+
+  return date;
+}
+
+/**
+ * State must be a key of NigeriaStateCityMap and city one of its cities.
+ * Search matches these exactly, so a bad pair would hide the board.
+ */
+function assertCityInState(state: string, city: string): void {
+  const cities = Object.prototype.hasOwnProperty.call(
+    NigeriaStateCityMap,
+    state,
+  )
+    ? NigeriaStateCityMap[state]
+    : undefined;
+
+  if (!cities) {
+    throw new BadRequestException(
+      `Unknown state "${state}". Use a state from /billboards/assets.`,
+    );
+  }
+
+  if (!cities.includes(city)) {
+    throw new BadRequestException(
+      `City "${city}" does not belong to ${state}. ` +
+        'When changing the state, send a city from that state too.',
+    );
   }
 }

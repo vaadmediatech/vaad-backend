@@ -11,17 +11,36 @@ import { CartController } from './controller/cart.controller';
 import { Cart, CartSchema } from './schema/cart.schema';
 import { CartService } from './service/cart.service';
 import { Booking, BookingSchema } from './schema/booking.schema';
+import { ActivityModule } from 'src/activity/activity.module';
+import { FileModule } from 'src/file/file.module';
+import { TransactionModule } from 'src/transaction/transaction.module';
+import { AdminBookingService } from './service/admin-booking.service';
+import { CampaignReportService } from './service/campaign-report.service';
+import {
+  CampaignImage,
+  CampaignImageSchema,
+} from './schema/campaign-image.schema';
 
 @Module({
   controllers: [AdminOrderController, OrderController, CartController],
-  providers: [OrderService, PaymentService, CartService],
+  providers: [
+    OrderService,
+    PaymentService,
+    CartService,
+    AdminBookingService,
+    CampaignReportService,
+  ],
   imports: [
     BillboardModule,
+    ActivityModule,
+    FileModule,
+    TransactionModule,
     MongooseModule.forFeature([
       { name: Order.name, schema: OrderSchema },
       // { name: Payment.name, schema: PaymentSchema },
       { name: Cart.name, schema: CartSchema },
       { name: Booking.name, schema: BookingSchema },
+      { name: CampaignImage.name, schema: CampaignImageSchema },
     ]),
   ],
 })

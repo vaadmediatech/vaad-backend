@@ -1,6 +1,10 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { MediaPartnerModule } from '../media-partner/media-partner.module';
+import {
+  Billboard,
+  BillboardSchema,
+} from '../billboard/schema/billboard.schema';
 
 import {
   MediaPartnerId,
@@ -11,9 +15,12 @@ import { MediaPartnerIdService } from './service/media-partner-id.service';
 
 @Module({
   imports: [
-    MediaPartnerModule,
+    // MediaPartner -> Billboard -> MediaPartnerId -> MediaPartner is a cycle.
+    forwardRef(() => MediaPartnerModule),
     MongooseModule.forFeature([
       { name: MediaPartnerId.name, schema: MediaPartnerIdSchema },
+      // Renamed codes are written to boards; boards block deleting a code.
+      { name: Billboard.name, schema: BillboardSchema },
     ]),
   ],
   controllers: [MediaPartnerIdController],

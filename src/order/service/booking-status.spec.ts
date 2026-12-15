@@ -1,0 +1,194 @@
+import { TransactionService } from 'src/transaction/service/transaction.service';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { Model, Types } from 'mongoose';
+import { ActivityService } from 'src/activity/service/activity.service';
+import { ActivityTypeEnum } from 'src/activity/enum/activity.enum';
+import { BillboardService } from 'src/billboard/service/billboard.service';
+import { OrderStatusEnum } from '../enum/order.enum';
+import { Booking } from '../schema/booking.schema';
+import { Order } from '../schema/order.schema';
+import { CartService } from './cart.service';
+import { OrderService } from './order.service';
+import { PaymentService } from './payment.service';
+
+const transactions = { start: jest.fn().mockResolvedValue(undefined) };
+
+jest.mock('src/billboard/service/billboard.service', () => ({
+  BillboardService: class {},
+}));
+
+const bookingId = '507f1f77bcf86cd799439033';
+const boardId = new Types.ObjectId('507f1f77bcf86cd799439011');
+
+function build(status: OrderStatusEnum | null, confirmed: unknown[] = []) {
+  const found = status && {
+    _id: bookingId,
+    status,
+    reference: 'ORD-1',
+    user: 'user-1',
+    order: 'order-1',
+    startDate: new Date('2027-01-01T00:00:00+01:00'),
+    durationInMonths: 1,
+    billboard: { productType: 'Gantry' },
+    populated: () => boardId,
+  };
+  const bookings = {
+    findById: jest.fn().mockReturnValue({
+      populate: jest.fn().mockReturnValue({
+        orFail: jest.fn().mockReturnValue({
+          exec: found
+            ? jest.fn().mockResolvedValue(found)
+            : jest
+                .fn()
+                .mockRejectedValue(new NotFoundException('Booking not found')),
+        }),
+      }),
+    }),
+    // Confirmed bookings of the board, for the overlap check.
+    find: jest.fn().mockReturnValue({
+      select: jest.fn().mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(confirmed),
+        }),
+      }),
+    }),
+    findOneAndUpdate: jest.fn().mockImplementation((_filter, update) => ({
+      exec: jest
+        .fn()
+        .mockResolvedValue({ ...found, ...(update.$set as object) }),
+    })),
+  };
+  const orders = {
+    findById: jest.fn().mockReturnValue({
+      select: jest.fn().mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({ brandName: 'Glow beauty' }),
+        }),
+      }),
+    }),
+  };
+  const activity = { record: jest.fn().mockResolvedValue(undefined) };
+  const service = new OrderService(
+    orders as unknown as Model<Order>,
+    {} as BillboardService,
+    {} as PaymentService,
+    bookings as unknown as Model<Booking>,
+    activity as unknown as ActivityService,
+    {} as CartService,
+    transactions as unknown as TransactionService,
+  );
+  return { service, bookings, activity };
+}
+
+describe('OrderService.updateBookingStatus', () => {
+  it.each([
+    [OrderStatusEnum.PENDING, OrderStatusEnum.CHECKING],
+    [OrderStatusEnum.CHECKING, OrderStatusEnum.RESERVED],
+    [OrderStatusEnum.RESERVED, OrderStatusEnum.PENDING],
+  ])('moves %s to %s without logging it', async (from, to) => {
+    const { service, bookings, activity } = build(from);
+
+    const updated = await service.updateBookingStatus(bookingId, to);
+
+    expect(updated.status).toBe(to);
+    expect(bookings.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: bookingId, status: from },
+      { $set: { status: to } },
+      expect.anything(),
+    );
+    expect(activity.record).not.toHaveBeenCalled();
+  });
+
+  it('confirms a reserved booking and logs it', async () => {
+    const { service, activity } = build(OrderStatusEnum.RESERVED);
+
+    await service.updateBookingStatus(bookingId, OrderStatusEnum.CONFIRMED);
+
+    expect(activity.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: ActivityTypeEnum.BOOKING_CONFIRMED,
+        description: 'Glow beauty - ORD-1',
+        status: OrderStatusEnum.CONFIRMED,
+      }),
+    );
+  });
+
+  it('will not confirm over another confirmed booking of the board', async () => {
+    const { service, bookings } = build(OrderStatusEnum.RESERVED, [
+      {
+        billboard: boardId,
+        startDate: new Date('2026-12-15T00:00:00+01:00'),
+        endDate: new Date('2027-01-15T00:00:00+01:00'),
+      },
+    ]);
+
+    await expect(
+      service.updateBookingStatus(bookingId, OrderStatusEnum.CONFIRMED),
+    ).rejects.toThrow('Gantry is already booked until 2027-01-15');
+    expect(bookings.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('cancels a confirmed booking, takes it out of deployment, logs it', async () => {
+    const { service, bookings, activity } = build(OrderStatusEnum.CONFIRMED);
+
+    await service.updateBookingStatus(bookingId, OrderStatusEnum.CANCELLED);
+
+    expect(bookings.findOneAndUpdate).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        $set: { status: OrderStatusEnum.CANCELLED },
+        $unset: { deploymentStatus: 1 },
+      },
+      expect.anything(),
+    );
+    expect(activity.record).toHaveBeenCalledWith(
+      expect.objectContaining({ type: ActivityTypeEnum.BOOKING_CANCELLED }),
+    );
+  });
+
+  it('only lets a confirmed booking be cancelled', async () => {
+    const { service } = build(OrderStatusEnum.CONFIRMED);
+
+    await expect(
+      service.updateBookingStatus(bookingId, OrderStatusEnum.RESERVED),
+    ).rejects.toThrow('Confirmed bookings can only be cancelled');
+  });
+
+  it('never changes a cancelled booking', async () => {
+    const { service } = build(OrderStatusEnum.CANCELLED);
+
+    await expect(
+      service.updateBookingStatus(bookingId, OrderStatusEnum.PENDING),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('does nothing when the status is unchanged', async () => {
+    const { service, bookings } = build(OrderStatusEnum.CHECKING);
+
+    await service.updateBookingStatus(bookingId, OrderStatusEnum.CHECKING);
+
+    expect(bookings.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('says when another admin changed it first', async () => {
+    const { service, bookings } = build(OrderStatusEnum.PENDING);
+    bookings.findOneAndUpdate.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(null),
+    });
+
+    await expect(
+      service.updateBookingStatus(bookingId, OrderStatusEnum.CHECKING),
+    ).rejects.toThrow('just changed by someone else');
+  });
+
+  it('404s for a missing or malformed id', async () => {
+    const { service } = build(null);
+
+    await expect(
+      service.updateBookingStatus(bookingId, OrderStatusEnum.CHECKING),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      service.updateBookingStatus('nope', OrderStatusEnum.CHECKING),
+    ).rejects.toThrow(NotFoundException);
+  });
+});

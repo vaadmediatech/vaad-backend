@@ -13,6 +13,13 @@ export class BoardStatsSnapshot {
 
   @Prop({ type: Number, required: true })
   available!: number;
+
+  /** Missing on snapshots taken before these were counted. */
+  @Prop({ type: Number })
+  reserved?: number;
+
+  @Prop({ type: Number })
+  live?: number;
 }
 
 export const BoardStatsSnapshotSchema =

@@ -9,11 +9,38 @@ import { Order } from '../schema/order.schema';
 import { Model, Types } from 'mongoose';
 import { PaymentService } from './payment.service';
 import { PaymentStatusEnum, PaymentType } from '../enum/payment.enum';
-import { CreateOrderPaymentDTO } from '../dto/order.dto';
+import { CreateOrderPaymentDTO, OrderItemDTO } from '../dto/order.dto';
+import {
+  endDateOf,
+  lagosDay,
+  paymentTotals,
+  placeOf,
+  roundMoney,
+} from './booking-pricing';
 import { BillboardService } from 'src/billboard/service/billboard.service';
 import { Booking } from '../schema/booking.schema';
 import { DateTime } from 'luxon';
-import { BookingPeriodEnum, OrderStatusEnum } from '../enum/order.enum';
+import {
+  BookingPeriodEnum,
+  DeploymentStatusEnum,
+  OrderStatusEnum,
+  UNPAID_BOOKING_STATUSES,
+} from '../enum/order.enum';
+import { ActivityService } from 'src/activity/service/activity.service';
+import { CartService } from './cart.service';
+import { TransactionService } from 'src/transaction/service/transaction.service';
+import {
+  ActivityEntityEnum,
+  ActivityTypeEnum,
+} from 'src/activity/enum/activity.enum';
+
+/** Board fields shown with an order: what the summary pages need, nothing internal. */
+const ORDER_BOARD_FIELDS = 'mediaType productType locationAddress city state';
+
+/** "Brand - reference" for the Activity History, or just the reference. */
+function campaignLabel(brandName: string | undefined, reference: string) {
+  return brandName ? `${brandName} - ${reference}` : reference;
+}
 
 @Injectable()
 export class OrderService {
@@ -24,6 +51,9 @@ export class OrderService {
     private readonly billboardService: BillboardService,
     private readonly paymentService: PaymentService,
     @InjectModel(Booking.name) private readonly BookingModel: Model<Booking>,
+    private readonly activityService: ActivityService,
+    private readonly cartService: CartService,
+    private readonly transactionService: TransactionService,
   ) {}
 
   async getBookings(status?: OrderStatusEnum) {
@@ -32,6 +62,134 @@ export class OrderService {
       .populate('user')
       .populate('order')
       .exec();
+  }
+
+  /** Move a confirmed booking to another deployment stage. */
+  async updateDeploymentStatus(
+    bookingId: string,
+    deploymentStatus: DeploymentStatusEnum,
+  ) {
+    if (!Types.ObjectId.isValid(bookingId)) {
+      throw new BadRequestException('Invalid booking id');
+    }
+
+    const booking = await this.BookingModel.findOneAndUpdate(
+      { _id: bookingId, status: OrderStatusEnum.CONFIRMED },
+      { $set: { deploymentStatus } },
+      { returnDocument: 'after', runValidators: true },
+    ).exec();
+    if (booking) {
+      const order = await this.OrderModel.findById(booking.order)
+        .select('brandName')
+        .lean()
+        .exec()
+        .catch(() => null);
+      await this.activityService.record({
+        type: ActivityTypeEnum.DEPLOYMENT_STATUS_CHANGED,
+        description: campaignLabel(order?.brandName, booking.reference),
+        status: deploymentStatus,
+        entityType: ActivityEntityEnum.BOOKING,
+        entityId: booking._id,
+        actor: booking.user,
+      });
+      return booking;
+    }
+
+    // Tell a missing booking apart from one that is not confirmed yet.
+    if (await this.BookingModel.exists({ _id: bookingId })) {
+      throw new BadRequestException('Only confirmed bookings can be deployed');
+    }
+    throw new NotFoundException('Booking not found');
+  }
+
+  /**
+   * The Booking Status dropdown on the admin Bookings & Orders page.
+   * - Cancelled is final; a confirmed booking can only be cancelled.
+   * - Confirming checks no other confirmed booking holds the board on
+   *   those dates, then starts the deployment (see the booking schema).
+   * - Cancelling a confirmed booking takes it out of deployment.
+   * Confirming and cancelling are logged in the Activity History.
+   */
+  async updateBookingStatus(bookingId: string, status: OrderStatusEnum) {
+    if (!Types.ObjectId.isValid(bookingId)) {
+      throw new NotFoundException('Booking not found');
+    }
+
+    const booking = await this.BookingModel.findById(bookingId)
+      .populate<{
+        billboard: { productType?: string; mediaType?: string } | null;
+      }>('billboard', 'productType mediaType')
+      .orFail(new NotFoundException('Booking not found'))
+      .exec();
+    const current = booking.status;
+
+    if (current === status) {
+      return booking;
+    }
+    if (current === OrderStatusEnum.CANCELLED) {
+      throw new BadRequestException('Cancelled bookings cannot be changed');
+    }
+    if (
+      current === OrderStatusEnum.CONFIRMED &&
+      status !== OrderStatusEnum.CANCELLED
+    ) {
+      throw new BadRequestException('Confirmed bookings can only be cancelled');
+    }
+
+    if (status === OrderStatusEnum.CONFIRMED) {
+      await this.assertNotAlreadyBooked([
+        {
+          billboardId: String(booking.populated('billboard') ?? ''),
+          name:
+            booking.billboard?.productType ||
+            booking.billboard?.mediaType ||
+            'This board',
+          startDate: booking.startDate,
+          endDate:
+            booking.endDate ??
+            endDateOf(booking.startDate, booking.durationInMonths ?? 0),
+        },
+      ]);
+    }
+
+    const update: Record<string, unknown> = { $set: { status } };
+    if (status === OrderStatusEnum.CANCELLED) {
+      update.$unset = { deploymentStatus: 1 };
+    }
+
+    // Matching the status read above: two admins can't both change it.
+    const updated = await this.BookingModel.findOneAndUpdate(
+      { _id: bookingId, status: current },
+      update,
+      { returnDocument: 'after', runValidators: true },
+    ).exec();
+    if (!updated) {
+      throw new BadRequestException(
+        'This booking was just changed by someone else. Reload and try again',
+      );
+    }
+
+    const type = {
+      [OrderStatusEnum.CONFIRMED]: ActivityTypeEnum.BOOKING_CONFIRMED,
+      [OrderStatusEnum.CANCELLED]: ActivityTypeEnum.BOOKING_CANCELLED,
+    }[status as string];
+    if (type) {
+      const order = await this.OrderModel.findById(updated.order)
+        .select('brandName')
+        .lean()
+        .exec()
+        .catch(() => null);
+      await this.activityService.record({
+        type,
+        description: campaignLabel(order?.brandName, updated.reference),
+        status,
+        entityType: ActivityEntityEnum.BOOKING,
+        entityId: updated._id,
+        actor: updated.user,
+      });
+    }
+
+    return updated;
   }
 
   async getBookingTotals(period: BookingPeriodEnum = BookingPeriodEnum.WEEK) {
@@ -115,7 +273,13 @@ export class OrderService {
       throw error;
     }
 
-    const order = await this.OrderModel.findOne({ _id: id, userId }).exec();
+    // Board names and places for the success and saved booking pages.
+    const order = await this.OrderModel.findOne({ _id: id, userId })
+      .populate({
+        path: 'bookings.billboard',
+        select: ORDER_BOARD_FIELDS,
+      })
+      .exec();
     if (!order) {
       const error = new NotFoundException('Order not found');
       this.logger.error(
@@ -127,78 +291,148 @@ export class OrderService {
     return order;
   }
 
+  /**
+   * The Booking Summary and Payment Information panels: one line per board
+   * with its dates and amount, then subtotal, service fee, VAT and total.
+   * Throws when a board can't be booked as asked, so the page can show why
+   * before the customer pays. initiateOrderPayment charges exactly this.
+   */
+  async getBookingSummary(orderItems: OrderItemDTO[], now = new Date()) {
+    const ids = orderItems.map((item) => item.billboardId);
+    if (new Set(ids).size !== ids.length) {
+      throw new BadRequestException('Each board can only be booked once');
+    }
+
+    const found = await this.billboardService.getBillboardsByIds(ids);
+    const boards = new Map(
+      (await this.billboardService.presentBoards(found, now)).map((board) => [
+        String(board._id),
+        board,
+      ]),
+    );
+
+    const lines = orderItems.map((item) => {
+      const board = boards.get(item.billboardId);
+      if (!board) {
+        throw new NotFoundException('Billboard not found');
+      }
+
+      const name = board.productType || board.mediaType || 'Billboard';
+      if (!board.bookable) {
+        throw new BadRequestException(`${name}: ${board.unavailableReason}`);
+      }
+      if (!item.startDate) {
+        throw new BadRequestException(`Pick a start date for ${name}`);
+      }
+
+      const startDate = new Date(item.startDate);
+      if (lagosDay(startDate)! < lagosDay(now)!) {
+        throw new BadRequestException(
+          `${name}: start date cannot be in the past`,
+        );
+      }
+
+      return {
+        billboardId: item.billboardId,
+        name,
+        mediaType: board.mediaType,
+        location: placeOf(board.locationAddress, board.state),
+        photo: board.photos[0] ?? null,
+        startDate,
+        endDate: endDateOf(startDate, item.durationInMonths),
+        durationInMonths: item.durationInMonths,
+        pricePerMonth: board.currentPrice,
+        amount: roundMoney(board.currentPrice * item.durationInMonths),
+      };
+    });
+
+    await this.assertNotAlreadyBooked(lines);
+
+    return {
+      count: lines.length,
+      items: lines,
+      ...paymentTotals(lines.map((line) => line.amount)),
+    };
+  }
+
+  /**
+   * Refuses dates that overlap a confirmed booking of the same board.
+   * Bookings from before endDate was stored get it worked out here.
+   */
+  private async assertNotAlreadyBooked(
+    lines: {
+      billboardId: string;
+      name: string;
+      startDate: Date;
+      endDate: Date;
+    }[],
+  ) {
+    const confirmed = await this.BookingModel.find({
+      billboard: { $in: lines.map((line) => line.billboardId) },
+      status: OrderStatusEnum.CONFIRMED,
+      startDate: { $lt: new Date(Math.max(...lines.map((l) => +l.endDate))) },
+    })
+      .select('billboard startDate endDate durationInMonths')
+      .lean()
+      .exec();
+
+    for (const line of lines) {
+      const clash = confirmed.find((booking) => {
+        if (
+          (booking.billboard as unknown as Types.ObjectId).toString() !==
+          line.billboardId
+        )
+          return false;
+        const end =
+          booking.endDate ??
+          endDateOf(booking.startDate, booking.durationInMonths ?? 0);
+        return booking.startDate < line.endDate && end > line.startDate;
+      });
+
+      if (clash) {
+        const until =
+          clash.endDate ??
+          endDateOf(clash.startDate, clash.durationInMonths ?? 0);
+        throw new BadRequestException(
+          `${line.name} is already booked until ${lagosDay(until)}. Pick a later start date`,
+        );
+      }
+    }
+  }
+
   async initiateOrderPayment(
     userId: string,
     { orderItems, ...createOrderDto }: CreateOrderPaymentDTO,
     email: string,
   ): Promise<Order> {
-    if (
-      !orderItems?.length ||
-      orderItems.some(
-        (item) =>
-          !Types.ObjectId.isValid(item.billboardId) ||
-          !Number.isFinite(item.durationInMonths) ||
-          item.durationInMonths <= 0,
-      )
-    ) {
-      const error = new BadRequestException('Valid order items are required');
-      this.logger.error(
-        error instanceof Error ? error.message : String(error),
-        error instanceof Error ? error.stack : undefined,
-      );
-      throw error;
-    }
-
-    const billboardIds = orderItems.map((item) => item.billboardId);
-
-    const billboards =
-      await this.billboardService.getBillboardsByIds(billboardIds);
-
-    const pricesById = new Map(
-      billboards.map((billboard) => [
-        billboard._id.toString(),
-        billboard.price,
-      ]),
-    );
-    const totalAmount = orderItems.reduce((amount, item) => {
-      const price = pricesById.get(
-        new Types.ObjectId(item.billboardId).toString(),
-      );
-      if (price === undefined || !Number.isFinite(price) || price <= 0) {
-        const error = new BadRequestException(
-          'A billboard is unavailable or has an invalid price',
-        );
-        this.logger.error(
-          error instanceof Error ? error.message : String(error),
-          error instanceof Error ? error.stack : undefined,
-        );
-        throw error;
-      }
-
-      return amount + price * item.durationInMonths;
-    }, 0);
-
-    if (
-      !Number.isSafeInteger(Math.round(totalAmount * 100)) ||
-      totalAmount <= 0
-    ) {
-      const error = new BadRequestException('Invalid order total');
-      this.logger.error(
-        error instanceof Error ? error.message : String(error),
-        error instanceof Error ? error.stack : undefined,
-      );
-      throw error;
-    }
+    const summary = await this.getBookingSummary(orderItems);
+    const billboardIds = summary.items.map((line) => line.billboardId);
 
     const oderId = new Types.ObjectId();
+
+    // Boards this customer booked before: those bookings are renewals.
+    const bookedBefore = new Set(
+      (
+        await this.BookingModel.distinct('billboard', {
+          user: userId,
+          billboard: { $in: billboardIds },
+          status: { $ne: OrderStatusEnum.CANCELLED },
+        }).exec()
+      ).map(String),
+    );
 
     const session = await this.OrderModel.startSession();
     try {
       session.startTransaction();
       const bookings = await this.BookingModel.insertMany(
-        orderItems.map(({ billboardId, ...item }) => ({
-          ...item,
-          billboard: billboardId,
+        summary.items.map((line) => ({
+          billboard: line.billboardId,
+          startDate: line.startDate,
+          endDate: line.endDate,
+          durationInMonths: line.durationInMonths,
+          pricePerMonth: line.pricePerMonth,
+          amount: line.amount,
+          renewal: bookedBefore.has(line.billboardId),
           user: userId,
           order: oderId,
         })),
@@ -210,32 +444,60 @@ export class OrderService {
         ...createOrderDto,
         userId,
         bookings,
-        totalAmount,
+        subtotal: summary.subtotal,
+        serviceFee: summary.serviceFee,
+        vat: summary.vat,
+        totalAmount: summary.total,
       });
 
-      await order.save({ session });
-
-      if (order.paymentType === PaymentType.PAY_LATER) {
-        order.bankAccount = await this.paymentService.initializeBankTransfer(
+      // Pay Later only saves the booking: Paystack is called when the
+      // customer clicks Resume & Pay (see resumePayment), so saving never
+      // fails because of Paystack.
+      if (order.paymentType !== PaymentType.PAY_LATER) {
+        order.paymentReference = order.reference;
+        order.paymentLink = await this.paymentService.initializePayment(
           email,
           order.totalAmount,
-          `BT_${order.reference}`,
+          order.paymentReference,
         );
-        await order.save({ session });
       }
-      order.paymentLink = await this.paymentService.initializePayment(
-        email,
-        order.totalAmount,
-        order.reference,
-      );
       order.status = PaymentStatusEnum.PENDING;
 
       await order.save({ session });
+      if (order.paymentReference) {
+        await this.transactionService.start(
+          {
+            orderId: order._id,
+            userId,
+            amount: order.totalAmount,
+            paymentReference: order.paymentReference,
+          },
+          session,
+        );
+      }
       await order.populate({
         path: 'bookings.billboard',
+        select: ORDER_BOARD_FIELDS,
         options: { session },
       });
       await session.commitTransaction();
+      await this.activityService.record({
+        type: ActivityTypeEnum.NEW_BOOKING_ORDER,
+        description: campaignLabel(order.brandName, order.bookingRef),
+        status: OrderStatusEnum.PENDING,
+        entityType: ActivityEntityEnum.ORDER,
+        entityId: order._id,
+        actor: userId,
+      });
+      // The order is saved: a cart that fails to clear must not fail it.
+      await this.cartService
+        .removeBoards(userId, billboardIds)
+        .catch((error: unknown) =>
+          this.logger.error(
+            'Could not remove booked boards from the cart',
+            error instanceof Error ? error.stack : String(error),
+          ),
+        );
       return order;
     } catch (error) {
       if (session.inTransaction()) {
@@ -245,5 +507,72 @@ export class OrderService {
     } finally {
       await session.endSession();
     }
+  }
+
+  /**
+   * Resume & Pay for a saved Pay Later booking. Unpaid bookings don't hold
+   * their boards, so this checks again that every board can still be booked
+   * for its dates (first to pay wins), then creates a Paystack link for the
+   * amount saved with the booking. Returns { paymentLink, paymentReference }.
+   */
+  async resumePayment(id: string, userId: string, email: string) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new NotFoundException('Order not found');
+    }
+
+    const order = await this.OrderModel.findOne({ _id: id, userId })
+      .orFail(new NotFoundException('Order not found'))
+      .exec();
+
+    if (order.status === PaymentStatusEnum.COMPLETED) {
+      throw new BadRequestException('This booking is already paid');
+    }
+    if (order.status === PaymentStatusEnum.REFUNDED) {
+      throw new BadRequestException('This booking was refunded');
+    }
+
+    const bookings = await this.BookingModel.find({
+      order: order._id.toString(),
+    })
+      .lean()
+      .exec();
+    if (
+      !bookings.length ||
+      bookings.some(
+        (booking) => !UNPAID_BOOKING_STATUSES.includes(booking.status),
+      )
+    ) {
+      throw new BadRequestException('This booking can no longer be paid');
+    }
+
+    await this.getBookingSummary(
+      bookings.map((booking) => ({
+        billboardId: (
+          booking.billboard as unknown as Types.ObjectId
+        ).toString(),
+        durationInMonths: booking.durationInMonths,
+        startDate: booking.startDate,
+      })),
+    );
+
+    // Paystack takes each reference once, so every attempt gets its own.
+    order.paymentReference = `${order.reference}-${Date.now().toString(36)}`;
+    order.paymentLink = await this.paymentService.initializePayment(
+      email,
+      order.totalAmount,
+      order.paymentReference,
+    );
+    await order.save();
+    await this.transactionService.start({
+      orderId: order._id,
+      userId,
+      amount: order.totalAmount,
+      paymentReference: order.paymentReference,
+    });
+
+    return {
+      paymentLink: order.paymentLink,
+      paymentReference: order.paymentReference,
+    };
   }
 }

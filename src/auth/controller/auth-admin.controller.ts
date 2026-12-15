@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { ApiTags } from '@nestjs/swagger';
 import {
   BadRequestException,
+  ForbiddenException,
   Body,
   Controller,
   Logger,
@@ -15,7 +16,6 @@ import {
   LoginDto,
   RefreshTokenDto,
   ResetPasswordDto,
-  UserSingUpDto,
 } from '../dto/user-auth.dto';
 import {
   AuthService,
@@ -24,7 +24,6 @@ import {
   Token,
 } from '../../../libs/util/src';
 import type { TokenDto } from '../../../libs/util/src/auth/dto/token.dto';
-import mongoose from 'mongoose';
 import { OtpService } from '../../../libs/util/src/otp/services/otp.service';
 import { OtpTypeEnum } from '@app/util/otp/dto/otp.dto';
 import { UserStatusEnum } from 'src/users/dto/user.dto';
@@ -32,6 +31,7 @@ import { RolesEnum } from '@app/util/auth/enum/roles.enum';
 import { AdminService } from 'src/admin/service/admin.service';
 import { addCookieResponse } from '../helper/add-cookies.helper';
 import type { Response } from 'express';
+import { ApiAuth } from '@app/util/swagger/api-docs.decorators';
 
 const role = RolesEnum.ADMIN;
 
@@ -53,7 +53,15 @@ export class AdminAuthController {
   }
 
   @Post('create')
-  async userSignUp(@Body() { password, ...signUpData }: any) {
+  @ApiAuth()
+  async userSignUp(
+    @Body() { password, ...signUpData }: any,
+    @Token() token: TokenDto,
+  ) {
+    // Only an admin may create another admin.
+    if (token?.data?.role !== role) {
+      throw new ForbiddenException('Admin access required');
+    }
     const session = await this.adminService.AdminModel.startSession();
     return session.withTransaction(async () => {
       const user = await this.adminService.createUser(signUpData, session);
@@ -105,21 +113,6 @@ export class AdminAuthController {
       this.logger.warn(error);
       throw new UnauthorizedException('Email or password is not valid');
     }
-  }
-
-  @Post('/verify-email')
-  async verifySignUpEmail(@Body() { password, ...signUpData }: UserSingUpDto) {
-    const session = await mongoose.startSession();
-    return session.withTransaction(async () => {
-      const user = await this.adminService.createUser(signUpData, session);
-
-      const tokens = await this.authService.signUp(
-        user._id.toString(),
-        password,
-      );
-
-      return { profile: user, ...tokens };
-    });
   }
 
   @Post('/forget-password')
@@ -192,6 +185,7 @@ export class AdminAuthController {
   }
 
   @Post('/reset-password')
+  @ApiAuth()
   async resetPassword(
     @Body() { password }: ResetPasswordDto,
     @Token() { identifier }: TokenDto,

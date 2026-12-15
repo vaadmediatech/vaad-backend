@@ -1,13 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Cron } from '@nestjs/schedule';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
+import {
+  OPEN_BOOKING_STATUSES,
+  OrderStatusEnum,
+} from 'src/order/enum/order.enum';
+import { Booking } from 'src/order/schema/booking.schema';
 import { BoardStatsSnapshot } from '../schema/board-stats-snapshot.schema';
 import { Billboard } from '../schema/billboard.schema';
 
-const TIME_ZONE = 'Africa/Lagos';
+export const TIME_ZONE = 'Africa/Lagos';
+export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
-const dayFormatter = new Intl.DateTimeFormat('sv-SE', {
+export const dayFormatter = new Intl.DateTimeFormat('sv-SE', {
   timeZone: TIME_ZONE,
   year: 'numeric',
   month: '2-digit',
@@ -17,60 +23,119 @@ const dayFormatter = new Intl.DateTimeFormat('sv-SE', {
 type BoardCounts = {
   total: number;
   available: number;
+  reserved: number;
+  live: number;
 };
 
-function getLastWeekKey(now: Date): string {
+type BookedBoard = { _id: Types.ObjectId; live: boolean };
+
+export function getLastWeekKey(now: Date): string {
   const day = new Date(`${dayFormatter.format(now)}T00:00:00Z`);
   day.setUTCDate(day.getUTCDate() - 7);
   return day.toISOString().slice(0, 10);
 }
 
-function metric(count: number | null, lastWeekCount: number | null) {
+function metric(count: number, lastWeekCount: number | null | undefined) {
+  const last = lastWeekCount ?? null;
   const changePercent =
-    count !== null && lastWeekCount !== null && lastWeekCount > 0
-      ? Number((((count - lastWeekCount) / lastWeekCount) * 100).toFixed(1))
+    last !== null && last > 0
+      ? Number((((count - last) / last) * 100).toFixed(1))
       : null;
 
-  return { count, lastWeekCount, changePercent };
+  return { count, lastWeekCount: last, changePercent };
 }
 
+/**
+ * The Boards page cards. Each board counts in at most one of
+ * available / reserved / live:
+ * - live: a CONFIRMED booking is running now (startDate <= now < end);
+ * - reserved: otherwise, a PENDING or CONFIRMED booking hasn't ended
+ *   (pending, or confirmed but not started yet);
+ * - available: otherwise, its availableDate has passed.
+ * A booking ends at startDate + durationInMonths, as in deleteBillboard.
+ */
 @Injectable()
 export class BoardStatsService {
   constructor(
     @InjectModel(Billboard.name)
     private readonly boards: Model<Billboard>,
+    @InjectModel(Booking.name)
+    private readonly bookings: Model<Booking>,
     @InjectModel(BoardStatsSnapshot.name)
     private readonly snapshots: Model<BoardStatsSnapshot>,
   ) {}
 
-  private async countBoards(now: Date): Promise<BoardCounts> {
-    const [counts] = await this.boards
-      .aggregate<BoardCounts>([
+  /**
+   * Boards with a booking that hadn't ended at `now`, and whether it was
+   * running. Bookings made after `now` are left out, so a past `now`
+   * gives that moment's picture (using each booking's current status).
+   */
+  private findBookedBoards(now: Date) {
+    return this.bookings
+      .aggregate<BookedBoard>([
+        {
+          $match: {
+            billboard: { $ne: null },
+            createdAt: { $lte: now },
+            status: { $in: OPEN_BOOKING_STATUSES },
+          },
+        },
+        {
+          $addFields: {
+            endsAt: {
+              $dateAdd: {
+                startDate: '$startDate',
+                unit: 'month',
+                amount: { $ifNull: ['$durationInMonths', 0] },
+              },
+            },
+          },
+        },
+        { $match: { endsAt: { $gt: now } } },
         {
           $group: {
-            _id: null,
-            total: { $sum: 1 },
-            available: {
-              $sum: {
-                $cond: [
-                  {
-                    $and: [
-                      { $eq: [{ $type: '$availableDate' }, 'date'] },
-                      { $lte: ['$availableDate', now] },
-                    ],
-                  },
-                  1,
-                  0,
+            _id: '$billboard',
+            live: {
+              $max: {
+                $and: [
+                  { $eq: ['$status', OrderStatusEnum.CONFIRMED] },
+                  { $lte: ['$startDate', now] },
                 ],
               },
             },
           },
         },
-        { $project: { _id: 0, total: 1, available: 1 } },
       ])
       .exec();
+  }
 
-    return counts ?? { total: 0, available: 0 };
+  private async countBoards(now: Date): Promise<BoardCounts> {
+    const booked = await this.findBookedBoards(now);
+
+    const liveIds = booked.filter((b) => b.live).map((b) => b._id);
+    const reservedIds = booked.filter((b) => !b.live).map((b) => b._id);
+    const bookedIds = booked.map((b) => b._id);
+
+    // Counting through the boards collection skips bookings whose board
+    // was deleted; boards added after `now` didn't exist yet.
+    const existed = { createdAt: { $lte: now } };
+
+    const [total, available, reserved, live] = await Promise.all([
+      this.boards.countDocuments(existed).exec(),
+      this.boards
+        .countDocuments({
+          ...existed,
+          availableDate: { $lte: now },
+          _id: { $nin: bookedIds },
+        })
+        .exec(),
+      this.boards
+        .countDocuments({ ...existed, _id: { $in: reservedIds } })
+        .exec(),
+      this.boards.countDocuments({ ...existed, _id: { $in: liveIds } }).exec(),
+    ]);
+
+    return { total, available, reserved, live };
   }
 
   @Cron('0 0 * * *', { timeZone: TIME_ZONE })
@@ -87,19 +152,34 @@ export class BoardStatsService {
       .exec();
   }
 
+  /**
+   * Today's counts, each against seven days ago: the daily snapshot when
+   * one was taken, otherwise counts rebuilt from boards' and bookings'
+   * createdAt (bookings keep their current status, so a booking cancelled
+   * since then no longer counts). changePercent is null only when last
+   * week's count is 0.
+   */
   async getStats() {
     const now = new Date();
+    const weekAgo = new Date(now.getTime() - WEEK_MS);
 
-    const [current, lastWeek] = await Promise.all([
+    const [current, snapshot, rebuilt] = await Promise.all([
       this.countBoards(now),
       this.snapshots.findById(getLastWeekKey(now)).lean().exec(),
+      this.countBoards(weekAgo),
     ]);
 
     return {
-      total: metric(current.total, lastWeek?.total ?? null),
-      available: metric(current.available, lastWeek?.available ?? null),
-      reserved: metric(null, null),
-      live: metric(null, null),
+      total: metric(current.total, snapshot?.total ?? rebuilt.total),
+      available: metric(
+        current.available,
+        snapshot?.available ?? rebuilt.available,
+      ),
+      reserved: metric(
+        current.reserved,
+        snapshot?.reserved ?? rebuilt.reserved,
+      ),
+      live: metric(current.live, snapshot?.live ?? rebuilt.live),
     };
   }
 }

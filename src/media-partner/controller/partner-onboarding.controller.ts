@@ -1,0 +1,247 @@
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiParam,
+  ApiPayloadTooLargeResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { Token } from '@app/util';
+import type { TokenDto } from '@app/util/auth/dto/token.dto';
+import { RolesEnum } from '@app/util/auth/enum/roles.enum';
+import {
+  ApiAdminOnly,
+  ApiAuth,
+  ApiBadRequest,
+  ApiCreated,
+  ApiNotFound,
+  ApiOk,
+  ApiOkExamples,
+} from '@app/util/swagger/api-docs.decorators';
+import type { UploadedFileLike } from 'src/file/service/file.service';
+import {
+  onboardingExamples,
+  partnerFileExample,
+  registrationListExample,
+} from '../docs/onboarding.examples';
+import {
+  PartnerBusinessDto,
+  PartnerContactsDto,
+  PartnerFileDto,
+  PartnerLocationsDto,
+  PartnerRegistrationFilterDto,
+  SubmitRegistrationDto,
+  VerifyPartnerDto,
+} from '../dto/onboarding.dto';
+import {
+  MAX_PARTNER_FILE_BYTES,
+  PartnerOnboardingService,
+} from '../service/partner-onboarding.service';
+
+const EDIT_ERRORS = [
+  'Your registration is under review and cannot be changed now',
+  'Your registration is approved. Contact VAAD to change these details',
+];
+
+@ApiTags('Media Partner Registration')
+@ApiAuth()
+@Controller('media-partners')
+export class PartnerOnboardingController {
+  constructor(private readonly service: PartnerOnboardingService) {}
+
+  @Get('me/registration')
+  @ApiOperation({
+    summary: 'My registration (prefill the steps / Registration Submitted)',
+    description:
+      'Partner token. Everything saved so far, to prefill steps 1-3 and to resume after Skip. sections fills the Registration Submitted card: businessInformation and contactDetails are INCOMPLETE, COMPLETE or SUBMITTED; documentVerification is NOT_SUBMITTED, PENDING, APPROVED or REJECTED (then verificationNote says why). canSubmit enables Submit; missing lists what is still needed. File links (url) work for 1 hour.',
+  })
+  @ApiOkExamples('The registration', onboardingExamples)
+  getMine(@Token() token: TokenDto) {
+    return this.service.get(this.partnerId(token));
+  }
+
+  @Post('me/files')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_PARTNER_FILE_BYTES + 1 },
+    }),
+  )
+  @ApiOperation({
+    summary: 'Upload a logo or registration document',
+    description:
+      'Partner token. Upload first, then save fileUrl with PATCH /media-partners/me/registration/business (logoUrl, cacCertificateUrl, vatCertificateUrl or ssaaLicenseUrl). kind LOGO: JPG or PNG, 5 MB at most. CAC_CERTIFICATE, VAT_CERTIFICATE, SSAA_LICENSE: PDF, DOC, DOCX, JPG or PNG, 10 MB at most. The file contents must match the type.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file', 'kind'],
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        kind: {
+          type: 'string',
+          enum: ['LOGO', 'CAC_CERTIFICATE', 'VAT_CERTIFICATE', 'SSAA_LICENSE'],
+        },
+      },
+    },
+  })
+  @ApiCreated('The stored file, for the file card', partnerFileExample)
+  @ApiPayloadTooLargeResponse({ description: 'Over 10 MB' })
+  @ApiBadRequest(
+    'Choose a file to upload',
+    'The logo must be a JPG or PNG file',
+    'The logo must be 5 MB or smaller',
+    'Upload a PDF, DOC, DOCX, JPG or PNG file',
+    'The document must be 10 MB or smaller',
+  )
+  uploadFile(
+    @Token() token: TokenDto,
+    @Body() { kind }: PartnerFileDto,
+    @UploadedFile() file: UploadedFileLike,
+  ) {
+    this.partnerId(token);
+    return this.service.uploadFile(kind, file);
+  }
+
+  @Patch('me/registration/business')
+  @ApiOperation({
+    summary: 'Step 1: Tell us about your business (Continue)',
+    description:
+      'Partner token. Saves what is sent; leave a field out to keep it, send null for a file to remove it. Returns the registration.',
+  })
+  @ApiOkExamples('The registration', { saved: onboardingExamples.inProgress })
+  @ApiBadRequest(
+    ...EDIT_ERRORS,
+    'Upload the file with POST /media-partners/me/files first',
+  )
+  updateBusiness(@Token() token: TokenDto, @Body() body: PartnerBusinessDto) {
+    return this.service.updateBusiness(this.partnerId(token), body);
+  }
+
+  @Patch('me/registration/contacts')
+  @ApiOperation({
+    summary: 'Step 2: Contact Persons (Continue)',
+    description:
+      'Partner token. primaryContact is needed to submit; secondaryContact is optional (null removes it). Each contact needs fullName, designation, phoneNumber and email.',
+  })
+  @ApiOkExamples('The registration', { saved: onboardingExamples.inProgress })
+  @ApiBadRequest(...EDIT_ERRORS)
+  updateContacts(@Token() token: TokenDto, @Body() body: PartnerContactsDto) {
+    return this.service.updateContacts(this.partnerId(token), body);
+  }
+
+  @Patch('me/registration/locations')
+  @ApiOperation({
+    summary: 'Step 3: Where are your billboards located?',
+    description:
+      'Partner token. Saves the ticked cities. OTHER needs otherLocation (the typed city). Then call POST /media-partners/me/registration/submit.',
+  })
+  @ApiOkExamples('The registration', { saved: onboardingExamples.inProgress })
+  @ApiBadRequest(...EDIT_ERRORS, 'Enter the other city or location')
+  updateLocations(@Token() token: TokenDto, @Body() body: PartnerLocationsDto) {
+    return this.service.updateLocations(this.partnerId(token), body);
+  }
+
+  @Post('me/registration/submit')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Submit the registration',
+    description:
+      'Partner token. Needs acceptTerms true, the agency name and address, the 3 documents, a primary contact and at least one location. Sets verificationStatus PENDING and tells the admins (Activity History). A REJECTED registration can be fixed and submitted again. Returns the registration for the Registration Submitted screen.',
+  })
+  @ApiOkExamples('Submitted', { submitted: onboardingExamples.submitted })
+  @ApiBadRequest(
+    'Agree to the Terms and Conditions and Media Partner Policy to submit',
+    'Complete these first: CAC Certificate, Primary Contact Person',
+    'Your registration is already under review',
+    ...EDIT_ERRORS,
+  )
+  submit(@Token() token: TokenDto, @Body() body: SubmitRegistrationDto) {
+    return this.service.submit(this.partnerId(token), body.acceptTerms);
+  }
+
+  @Get('admins/registrations')
+  @ApiOperation({
+    summary: 'Registrations to review',
+    description:
+      'Admin only. Partners by verificationStatus (PENDING by default), oldest submission first. Open one with GET /media-partners/admins/{id}/registration.',
+  })
+  @ApiAdminOnly()
+  @ApiOk('The registrations', registrationListExample)
+  @ApiBadRequest()
+  listRegistrations(
+    @Token() token: TokenDto,
+    @Query() { status }: PartnerRegistrationFilterDto,
+  ) {
+    this.requireAdmin(token);
+    return this.service.listRegistrations(status);
+  }
+
+  @Get('admins/:id/registration')
+  @ApiOperation({
+    summary: "A partner's registration (documents and contacts)",
+    description:
+      'Admin only. Everything the partner sent, with document links that work for 1 hour, plus their name, email and account status.',
+  })
+  @ApiAdminOnly()
+  @ApiParam({ name: 'id', description: 'Partner id' })
+  @ApiOkExamples('The registration', { review: onboardingExamples.adminView })
+  @ApiNotFound('Media partner not found')
+  getRegistration(@Token() token: TokenDto, @Param('id') id: string) {
+    this.requireAdmin(token);
+    return this.service.getRegistration(id);
+  }
+
+  @Patch('admins/:id/verification')
+  @ApiOperation({
+    summary: 'Approve or reject a registration',
+    description:
+      'Admin only, for registrations under review (PENDING). REJECTED needs note, which is emailed to the partner; they can fix and submit again. APPROVED lets their boards be approved and listed. The partner gets an email either way.',
+  })
+  @ApiAdminOnly()
+  @ApiParam({ name: 'id', description: 'Partner id' })
+  @ApiOkExamples('The registration after review', {
+    approved: onboardingExamples.approved,
+    rejected: onboardingExamples.rejected,
+  })
+  @ApiBadRequest(
+    'Only registrations under review can be approved or rejected',
+    'Give a reason for rejecting',
+  )
+  @ApiNotFound('Media partner not found')
+  verify(
+    @Token() token: TokenDto,
+    @Param('id') id: string,
+    @Body() body: VerifyPartnerDto,
+  ) {
+    this.requireAdmin(token);
+    return this.service.verify(id, body, token.identifier);
+  }
+
+  private partnerId(token: TokenDto) {
+    if (token?.data?.role !== RolesEnum.MEDIA_PARTNER) {
+      throw new ForbiddenException('Media partner access required');
+    }
+    return token.identifier;
+  }
+
+  private requireAdmin(token: TokenDto) {
+    if (token?.data?.role !== RolesEnum.ADMIN) {
+      throw new ForbiddenException('Admin access required');
+    }
+  }
+}

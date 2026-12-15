@@ -39,8 +39,25 @@ export class Order {
   @Prop({ type: [Booking], required: true })
   bookings: Booking[];
 
+  /** What is charged: subtotal + serviceFee + vat. */
   @Prop({ required: true })
   totalAmount: number;
+
+  /** Naira refunded so far; revenue counts totalAmount minus this. */
+  @Prop({ default: 0 })
+  refundedAmount?: number;
+
+  /** The bookings' amounts added up. */
+  @Prop()
+  subtotal?: number;
+
+  /** SERVICE_FEE_RATE of the subtotal. */
+  @Prop()
+  serviceFee?: number;
+
+  /** VAT_RATE of the subtotal. */
+  @Prop()
+  vat?: number;
 
   @Prop()
   coupon: string;
@@ -50,6 +67,14 @@ export class Order {
 
   @Prop()
   paymentLink: string;
+
+  /**
+   * The Paystack reference of the latest payment link. Pay Now uses the
+   * order's reference; each Resume & Pay makes a new one, since Paystack
+   * accepts a reference only once.
+   */
+  @Prop()
+  paymentReference?: string;
 
   @Prop({ type: OrderBankAccountSchema })
   bankAccount?: OrderBankAccount;

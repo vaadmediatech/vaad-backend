@@ -15,6 +15,7 @@ export class EmailProcessor extends WorkerHost {
     this.logger.debug(`Sending email to ${job.data.email}...`);
     switch (job.name) {
       case 'welcome-email':
+      case 'send-email':
         this.logger.debug(`Sending email to ${job.data.email}...`);
         await this.emailService.sendEmail(job.data);
         return { sent: true };

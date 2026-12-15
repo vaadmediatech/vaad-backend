@@ -1,21 +1,37 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsDefined,
   IsEnum,
+  IsISO8601,
+  IsMongoId,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsPositive,
   IsString,
+  Matches,
+  MaxLength,
+  ValidateIf,
 } from 'class-validator';
+import { BillboardAvailability } from './billboard.dto';
 import {
+  BillBoardApprovalEnum,
+  BillBoardFormatEnum,
+  BillBoardIlluminationEnum,
   BillBoardOrientationEnum,
+  BillBoardVisibilityEnum,
   BillboardPrintProductType,
   BillboardServiceCategory,
-  BillboardTargetAudience,
   BillboardMediaTypeEnum,
+  BillboardLandmark,
 } from '../enum/billboard.enum';
+
+/** Matches the admin form's MAX_FILES. */
+export const MAX_BOARD_PHOTOS = 5;
 
 export class UpdateBillboardDTO {
   @ApiProperty()
@@ -43,10 +59,16 @@ export class UpdateBillboardDTO {
   @IsOptional()
   city: string;
 
-  @ApiProperty()
-  @IsString()
+  @ApiProperty({
+    enum: BillboardLandmark,
+    required: false,
+    description: 'One of the landmarks from GET /billboards/assets',
+  })
+  @IsEnum(BillboardLandmark, {
+    message: 'landmark must be one of the landmarks from /billboards/assets',
+  })
   @IsOptional()
-  landmark: string;
+  landmark: BillboardLandmark;
 
   @ApiProperty()
   @IsNumber()
@@ -91,11 +113,6 @@ export class UpdateBillboardDTO {
   @IsOptional()
   orientation: BillBoardOrientationEnum;
 
-  @ApiProperty({ enum: BillboardTargetAudience })
-  @IsEnum(BillboardTargetAudience)
-  @IsOptional()
-  targetAudience: BillboardTargetAudience;
-
   @ApiProperty({ type: [String] })
   @IsArray()
   @IsString({ each: true })
@@ -113,4 +130,141 @@ export class LikeBillboardDto {
   @IsString()
   @IsNotEmpty()
   billboardId: string;
+}
+
+/**
+ * PATCH /billboards/admins/:id: the Edit Details form. Every field is
+ * optional and uses the same names and rules as CreateAdminBillboardDto;
+ * only the fields sent are changed.
+ */
+export class UpdateAdminBillboardDto {
+  @ApiPropertyOptional({ example: 'VAAD-MP-0049' })
+  @IsOptional()
+  @IsString()
+  @Matches(/\S/, { message: 'partnerId must not be blank' })
+  partnerId?: string;
+
+  @ApiPropertyOptional({ enum: BillboardAvailability })
+  @IsOptional()
+  @IsEnum(BillboardAvailability)
+  availability?: BillboardAvailability;
+
+  @ApiPropertyOptional({
+    description: 'Required for LATER. Send a timestamp with a timezone.',
+    example: '2026-12-15T00:00:00+01:00',
+  })
+  @ValidateIf(
+    (dto: UpdateAdminBillboardDto) =>
+      dto.availability === BillboardAvailability.LATER ||
+      dto.availableDate !== undefined,
+  )
+  @IsDefined({ message: 'availableDate is required for LATER' })
+  @IsISO8601({ strict: true, strictSeparator: true })
+  @Matches(/T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:\d{2})$/, {
+    message: 'availableDate must include a time and timezone',
+  })
+  availableDate?: string;
+
+  @ApiPropertyOptional({ enum: BillboardMediaTypeEnum })
+  @IsOptional()
+  @IsEnum(BillboardMediaTypeEnum)
+  mediaType?: BillboardMediaTypeEnum;
+
+  @ApiPropertyOptional({ example: 'Unipole' })
+  @IsOptional()
+  @IsString()
+  @Matches(/\S/, { message: 'productType must not be blank' })
+  productType?: string;
+
+  @ApiPropertyOptional({ example: 250000 })
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  price?: number;
+
+  @ApiPropertyOptional({ example: 'Allen Avenue, Ikeja' })
+  @IsOptional()
+  @IsString()
+  @Matches(/\S/, { message: 'locationAddress must not be blank' })
+  locationAddress?: string;
+
+  @ApiPropertyOptional({ enum: BillboardLandmark })
+  @IsOptional()
+  @IsEnum(BillboardLandmark, {
+    message: 'landmark must be one of the landmarks from /billboards/assets',
+  })
+  landmark?: BillboardLandmark;
+
+  @ApiPropertyOptional({ enum: BillBoardVisibilityEnum })
+  @IsOptional()
+  @IsEnum(BillBoardVisibilityEnum)
+  visibility?: BillBoardVisibilityEnum;
+
+  @ApiPropertyOptional({ enum: BillBoardIlluminationEnum })
+  @IsOptional()
+  @IsEnum(BillBoardIlluminationEnum)
+  illumination?: BillBoardIlluminationEnum;
+
+  @ApiPropertyOptional({ enum: BillBoardFormatEnum })
+  @IsOptional()
+  @IsEnum(BillBoardFormatEnum)
+  format?: BillBoardFormatEnum;
+
+  @ApiPropertyOptional({ example: 'Ikeja' })
+  @IsOptional()
+  @IsString()
+  city?: string;
+
+  @ApiPropertyOptional({ example: 'Lagos' })
+  @IsOptional()
+  @IsString()
+  state?: string;
+
+  @ApiPropertyOptional({ description: 'Width in feet', example: 20 })
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  width?: number;
+
+  @ApiPropertyOptional({ description: 'Height in feet', example: 10 })
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  height?: number;
+
+  @ApiPropertyOptional({ enum: BillBoardApprovalEnum })
+  @IsOptional()
+  @IsEnum(BillBoardApprovalEnum)
+  approvalStatus?: BillBoardApprovalEnum;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'A discount id, or null to remove the board’s discount',
+  })
+  @IsOptional()
+  @IsMongoId()
+  discountId?: string | null;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'The full photo list after the edit: kept photos plus new uploads',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1, { message: 'A board must have at least one photo' })
+  @ArrayMaxSize(MAX_BOARD_PHOTOS, {
+    message: `A board can have at most ${MAX_BOARD_PHOTOS} photos`,
+  })
+  @IsString({ each: true })
+  @Matches(/\S/, { each: true, message: 'Photo references must not be blank' })
+  photos?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Additional information; send "" to clear it',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  description?: string;
 }

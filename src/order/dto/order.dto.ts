@@ -1,13 +1,14 @@
 import { Type } from 'class-transformer';
 import { PaymentType } from '../enum/payment.enum';
-import { ApiProperty } from '@nestjs/swagger';
+import { DeploymentStatusEnum, OrderStatusEnum } from '../enum/order.enum';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  Equals,
   IsArray,
   ArrayNotEmpty,
   ValidateNested,
   IsMongoId,
   IsEnum,
-  IsBoolean,
   IsDateString,
   IsNotEmpty,
   IsNumber,
@@ -17,26 +18,30 @@ import {
 } from 'class-validator';
 
 export class OrderItemDTO {
-  @ApiProperty()
+  @ApiProperty({ example: 2, description: 'How many months to book' })
   @IsNumber()
   @IsPositive()
   @IsNotEmpty()
   durationInMonths: number;
 
-  @ApiProperty()
+  @ApiProperty({ example: '6b17e224c627eefe2f48d638' })
   @IsString()
   @IsNotEmpty()
   @IsMongoId()
   billboardId: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({
+    example: '2027-06-01',
+    description:
+      'First day of the campaign (YYYY-MM-DD, Lagos). Optional in the cart; required to book.',
+  })
   @IsDateString()
   @IsOptional()
   startDate: Date;
 }
 
 export class CreateOrderPaymentDTO {
-  @ApiProperty()
+  @ApiProperty({ type: [OrderItemDTO] })
   @IsArray()
   @IsNotEmpty()
   @ArrayNotEmpty()
@@ -44,39 +49,76 @@ export class CreateOrderPaymentDTO {
   @Type(() => OrderItemDTO)
   orderItems: OrderItemDTO[];
 
-  @ApiProperty()
+  @ApiProperty({ example: 'VAAD Limited' })
   @IsString()
   brandName: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: 'Media' })
   @IsString()
   industry: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: 'Brand awareness' })
   @IsString()
   campaignObjective: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ example: 'Please use the night-time artwork' })
+  @IsOptional()
   @IsString()
-  additionalInfo: string;
+  additionalInfo?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Uploaded or imported artwork URLs.',
+  })
+  @IsOptional()
   @IsArray()
-  documents: string[];
+  @IsString({ each: true })
+  documents?: string[];
 
-  @ApiProperty()
+  @ApiPropertyOptional({
+    description: 'Saved with the order; not applied to the price yet.',
+  })
+  @IsOptional()
   @IsString()
-  couponCode: string;
+  couponCode?: string;
 
-  @ApiProperty()
+  @ApiProperty({
+    enum: PaymentType,
+    description:
+      'PAY_LATER saves the booking without payment (pay later with POST /orders/{id}/pay). CONFIRMED (pay now) also returns a Paystack paymentLink.',
+  })
   @IsString()
   @IsNotEmpty()
   @IsEnum(PaymentType)
   paymentType: PaymentType;
 
-  @ApiProperty()
-  @IsBoolean()
+  @ApiProperty({ example: true, description: 'Must be true to book.' })
+  @Equals(true, { message: 'You must accept the terms and conditions' })
   acceptTermsAndConditions: boolean;
+}
+
+/** The boards for the Booking Summary page, from the cart or Book Now. */
+export class BookingSummaryDTO {
+  @ApiProperty({ type: [OrderItemDTO] })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ValidateNested({ each: true })
+  @Type(() => OrderItemDTO)
+  orderItems: OrderItemDTO[];
+}
+
+/** Changing a cart item from the cart: send only what changed. */
+export class UpdateCartItemDTO {
+  @ApiPropertyOptional({ example: 3 })
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  durationInMonths?: number;
+
+  @ApiPropertyOptional({ example: '2027-07-01' })
+  @IsOptional()
+  @IsDateString()
+  startDate?: Date;
 }
 
 export class PaginationFilter {
@@ -87,4 +129,16 @@ export class PaginationFilter {
   @ApiProperty()
   @IsOptional()
   page: number = 1;
+}
+
+export class UpdateDeploymentStatusDTO {
+  @ApiProperty({ enum: DeploymentStatusEnum })
+  @IsEnum(DeploymentStatusEnum)
+  deploymentStatus: DeploymentStatusEnum;
+}
+
+export class UpdateBookingStatusDTO {
+  @ApiProperty({ enum: OrderStatusEnum })
+  @IsEnum(OrderStatusEnum)
+  status: OrderStatusEnum;
 }

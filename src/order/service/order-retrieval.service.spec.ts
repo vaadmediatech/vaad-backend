@@ -1,3 +1,6 @@
+import { TransactionService } from 'src/transaction/service/transaction.service';
+import { CartService } from './cart.service';
+import { ActivityService } from 'src/activity/service/activity.service';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Model } from 'mongoose';
 import { BillboardService } from 'src/billboard/service/billboard.service';
@@ -6,6 +9,8 @@ import { Order } from '../schema/order.schema';
 import { Booking } from '../schema/booking.schema';
 import { OrderService } from './order.service';
 import { PaymentService } from './payment.service';
+
+const transactions = { start: jest.fn().mockResolvedValue(undefined) };
 
 jest.mock('src/billboard/service/billboard.service', () => ({
   BillboardService: class {},
@@ -24,13 +29,18 @@ describe('Order retrieval', () => {
     sort = jest.fn().mockReturnValue({ exec });
     model = {
       find: jest.fn().mockReturnValue({ sort }),
-      findOne: jest.fn().mockReturnValue({ exec }),
+      findOne: jest.fn().mockReturnValue({
+        populate: jest.fn().mockReturnValue({ exec }),
+      }),
     };
     service = new OrderService(
       model as unknown as Model<Order>,
       {} as BillboardService,
       {} as PaymentService,
       {} as Model<Booking>,
+      { record: jest.fn() } as unknown as ActivityService,
+      {} as CartService,
+      transactions as unknown as TransactionService,
     );
   });
 

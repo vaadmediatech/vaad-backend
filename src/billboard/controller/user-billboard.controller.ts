@@ -1,5 +1,10 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import {
+  ApiOperation,
+  ApiTags,
+  ApiBearerAuth,
+  ApiParam,
+} from '@nestjs/swagger';
 import { PaginationFilter, SearchBillboardFilter } from '../dto/billboard.dto';
 import { BillboardService } from '../service/billboard.service';
 import { LikeBillboardDto } from '../dto/update-billboard.dto';
@@ -7,6 +12,20 @@ import { FavoriteBillboardService } from '../service/favorite-billboard.service'
 import { Token } from '@app/util';
 import type { TokenDto } from '@app/util/auth/dto/token.dto';
 import { BillboardMediaTypeEnum } from '../enum/billboard.enum';
+import {
+  ApiAuth,
+  ApiOk,
+  ApiCreated,
+  ApiBadRequest,
+  ApiNotFound,
+} from '@app/util/swagger/api-docs.decorators';
+import {
+  assetsExample,
+  exploreExample,
+  favoriteExample,
+  landingPageExample,
+  presentedBoardExample,
+} from '../docs/billboard.examples';
 
 @ApiTags('Billboards')
 @Controller('billboards')
@@ -17,11 +36,30 @@ export class BillboardController {
   ) {}
 
   @Get('/assets')
+  @ApiOperation({
+    summary: 'Dropdown options for the board filters',
+    description:
+      'services, mediaAndProductsTypes, orientation, printProductType, landmarks, statesAndCites, format, approvalStatus, visibility and illumination.',
+  })
+  @ApiOk(
+    'No token needed. Shortened example: the real lists are longer.',
+    assetsExample,
+  )
   assets() {
     return this.billboardService.assets();
   }
 
   @Get('/explore')
+  @ApiOperation({
+    summary: 'Explore boards (paged)',
+    description:
+      'Approved boards only, filtered by the query. Returns { result } in the paged shape.',
+  })
+  @ApiOk(
+    'No token needed. favorite is filled only when a token is sent.',
+    exploreExample,
+  )
+  @ApiBadRequest()
   async searchBillboards(
     @Query() payload: SearchBillboardFilter,
     @Query() pg: PaginationFilter,
@@ -31,12 +69,23 @@ export class BillboardController {
       payload,
       { page: +pg.page, limit: +pg.limit },
       token?.identifier,
+      { approvedOnly: true },
     );
 
     return { result };
   }
 
   @Get('/search')
+  @ApiOperation({
+    summary: 'Landing page boards, grouped by media type',
+    description:
+      'Approved boards only. Returns { landingPageBillboards: { <mediaType>: boards[] } }.',
+  })
+  @ApiBearerAuth()
+  @ApiOk(
+    'No token needed; send one to fill favorite. Up to 500 boards.',
+    landingPageExample,
+  )
   async ladingPageBillboards(
     @Query() payload: SearchBillboardFilter,
     @Token() token: TokenDto,
@@ -45,6 +94,7 @@ export class BillboardController {
       payload,
       { page: 1, limit: 500 },
       token?.identifier,
+      { approvedOnly: true },
     );
 
     const landingPageBillboards = {
@@ -69,11 +119,29 @@ export class BillboardController {
   }
 
   @Get('/:id')
+  @ApiOperation({
+    summary: 'Board details page',
+    description:
+      'The board with signed photo links, price, discountedPrice, currentPrice, status, availableInDays, bookable and unavailableReason. 404 if it does not exist.',
+  })
+  @ApiAuth()
+  @ApiParam({ name: 'id', description: 'Board id' })
+  @ApiOk(
+    'Photo links are signed and expire after 1 hour',
+    presentedBoardExample,
+  )
+  @ApiNotFound('Billboard not found')
   oneBillboard(@Param('id') id: string) {
-    return this.billboardService.getOneBillboard(id);
+    return this.billboardService.getOneBillboardWithPricing(id);
   }
 
   @Post('favorite')
+  @ApiOperation({
+    summary: 'Like or unlike a board (toggles)',
+  })
+  @ApiAuth()
+  @ApiCreated('status is like when added, unlike when removed', favoriteExample)
+  @ApiBadRequest()
   likeBillboard(
     @Token() { identifier }: TokenDto,
     @Body() { billboardId }: LikeBillboardDto,

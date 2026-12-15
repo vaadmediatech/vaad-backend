@@ -1,5 +1,10 @@
-import { S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import {
   Injectable,
   InternalServerErrorException,
@@ -49,5 +54,39 @@ export class S3Service {
       this.logger.error(`Upload Failed: ${error}`);
       throw new InternalServerErrorException('Failed to upload file to S3');
     }
+  }
+
+  /**
+   * Deletes objects in batches of 1,000 (S3's limit per request). Returns
+   * the keys S3 reported it couldn't delete.
+   */
+  async deleteObjects(bucketName: string, keys: string[]): Promise<string[]> {
+    const failed: string[] = [];
+
+    for (let i = 0; i < keys.length; i += 1000) {
+      const batch = keys.slice(i, i + 1000);
+      const result = await this.s3Client.send(
+        new DeleteObjectsCommand({
+          Bucket: bucketName,
+          Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+        }),
+      );
+
+      for (const error of result.Errors ?? []) {
+        this.logger.warn(`Couldn't delete "${error.Key}": ${error.Message}`);
+        if (error.Key) failed.push(error.Key);
+      }
+    }
+
+    return failed;
+  }
+
+  /** A time-limited GET URL for an object in a private bucket. */
+  getSignedReadUrl(bucketName: string, keyName: string, expiresIn: number) {
+    return getSignedUrl(
+      this.s3Client,
+      new GetObjectCommand({ Bucket: bucketName, Key: keyName }),
+      { expiresIn },
+    );
   }
 }

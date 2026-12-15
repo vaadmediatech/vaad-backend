@@ -1,9 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsDefined,
   IsEnum,
+  IsIn,
   IsInt,
   IsISO8601,
   IsMongoId,
@@ -18,11 +19,21 @@ import {
 import {
   BillBoardFormatEnum,
   BillBoardIlluminationEnum,
+  BillBoardStatusEnum,
+  BillboardLandmark,
   BillboardMediaTypeEnum,
   BillboardPrintProductType,
   BillboardServiceCategory,
-  BillboardTargetAudience,
 } from '../enum/billboard.enum';
+
+/** Values for the results page's Availability filter. */
+export const BOARD_AVAILABILITY_FILTERS = [
+  BillBoardStatusEnum.AVAILABLE,
+  BillBoardStatusEnum.UNAVAILABLE,
+] as const;
+
+export type BoardAvailabilityFilter =
+  (typeof BOARD_AVAILABILITY_FILTERS)[number];
 
 export enum BillboardAvailability {
   NOW = 'NOW',
@@ -74,10 +85,15 @@ export class CreateAdminBillboardDto {
   @Matches(/\S/, { message: 'locationAddress must not be blank' })
   locationAddress!: string;
 
-  @ApiProperty({ example: 'Allen Junction' })
-  @IsString()
-  @Matches(/\S/, { message: 'landmark must not be blank' })
-  landmark!: string;
+  @ApiProperty({
+    enum: BillboardLandmark,
+    example: BillboardLandmark.NationalTheatreLagos,
+    description: 'One of the landmarks from GET /billboards/assets',
+  })
+  @IsEnum(BillboardLandmark, {
+    message: 'landmark must be one of the landmarks from /billboards/assets',
+  })
+  landmark!: BillboardLandmark;
 
   @ApiProperty({ enum: BillBoardIlluminationEnum })
   @IsEnum(BillBoardIlluminationEnum)
@@ -136,20 +152,63 @@ export class SearchBillboardFilter {
   @IsString()
   locationAddress?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    isArray: true,
+    type: String,
+    description:
+      'One or more states (Major Markets), e.g. state=Lagos&state=Abia',
+  })
   @IsOptional()
-  @IsString()
-  state?: string;
+  @Transform(({ value }) => (typeof value === 'string' ? [value] : value))
+  @IsArray()
+  @IsString({ each: true })
+  state?: string[];
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   city?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    isArray: true,
+    type: String,
+    description: 'One or more landmarks, e.g. landmark=National Theatre, Lagos',
+  })
   @IsOptional()
-  @IsString()
-  landmark?: string;
+  @Transform(({ value }) => (typeof value === 'string' ? [value] : value))
+  @IsArray()
+  @IsString({ each: true })
+  landmark?: string[];
+
+  @ApiPropertyOptional({
+    isArray: true,
+    type: String,
+    description:
+      'Price ranges as "min-max" in naira; either side may be empty, e.g. ' +
+      'priceRanges=0-200000&priceRanges=5000000-',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? [value] : value))
+  @IsArray()
+  @Matches(/^\d*-\d*$/, {
+    each: true,
+    message:
+      'each priceRanges value must look like "min-max", e.g. 200000-500000',
+  })
+  priceRanges?: string[];
+
+  @ApiPropertyOptional({
+    enum: BOARD_AVAILABILITY_FILTERS,
+    isArray: true,
+    description:
+      'available: free today; unavailable: frees up later. ' +
+      'Send both, or neither, for all boards.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? [value] : value))
+  @IsArray()
+  @IsIn(BOARD_AVAILABILITY_FILTERS, { each: true })
+  availability?: BoardAvailabilityFilter[];
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -198,15 +257,21 @@ export class SearchBillboardFilter {
 
   @ApiPropertyOptional({ enum: BillboardMediaTypeEnum, isArray: true })
   @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? [value] : value))
   @IsArray()
-  @IsEnum(BillboardMediaTypeEnum, { each: true })
-  mediaTypes?: BillboardMediaTypeEnum[];
+  @IsString({ each: true })
+  mediaTypes?: string[];
 
-  @ApiPropertyOptional({ enum: BillboardTargetAudience, isArray: true })
+  @ApiPropertyOptional({
+    isArray: true,
+    type: String,
+    description: 'Product types, e.g. Unipole, Gantry (see /billboards/assets)',
+  })
   @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? [value] : value))
   @IsArray()
-  @IsEnum(BillboardTargetAudience, { each: true })
-  targetAudiences?: BillboardTargetAudience[];
+  @IsString({ each: true })
+  productTypes?: string[];
 }
 
 export class PaginationFilter {

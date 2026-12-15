@@ -8,6 +8,7 @@ import {
   CreateBlogDTO,
   FilterBlogDTO,
 } from '../dto/blog.dto';
+import { ApiAuth } from '@app/util/swagger/api-docs.decorators';
 
 @ApiTags('Blogs')
 @Controller('blogs')
@@ -26,6 +27,7 @@ export class BlogController {
   }
 
   @Post()
+  @ApiAuth()
   createBlog(@Body() blog: CreateBlogDTO) {
     return this.blogService.createBlog(blog);
   }

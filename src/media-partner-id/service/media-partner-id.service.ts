@@ -4,39 +4,121 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, mongo } from 'mongoose';
+import { Model, mongo, QueryFilter, Types } from 'mongoose';
 import { MediaPartnerId } from '../schema/media-partner-id.schema';
 import { MediaPartnerService } from 'src/media-partner/service/media-partner.service';
-import { CreateMediaPartnerIdDto } from '../dto/create-media-partner-id.dto';
+import {
+  CreateMediaPartnerIdDto,
+  ListMediaPartnerIdsQuery,
+  MediaPartnerIdStatus,
+  UpdateMediaPartnerIdDto,
+} from '../dto/create-media-partner-id.dto';
+import { Billboard } from 'src/billboard/schema/billboard.schema';
+import { UNVERIFIED_PARTNER_STATUSES } from 'src/media-partner/enum/partner-onboarding.enum';
+
+/** The partner fields the Partner IDs table and dropdown show. */
+const PARTNER_FIELDS = 'email fullName businessName';
+
+type PartnerSummary = {
+  _id: Types.ObjectId;
+  email: string;
+  fullName?: string;
+  businessName?: string;
+};
+
+type IdWithPartner = {
+  _id: Types.ObjectId;
+  code: string;
+  mediaPartnerId: PartnerSummary | null;
+  createdAt?: Date;
+  updatedAt?: Date;
+};
+
+function escapeRegex(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeCode(code: string) {
+  return code.trim().toUpperCase();
+}
 
 @Injectable()
 export class MediaPartnerIdService {
   constructor(
     @InjectModel(MediaPartnerId.name)
     private readonly ids: Model<MediaPartnerId>,
+    // Boards store the code as a string: renamed with it, and they block
+    // deleting it.
+    @InjectModel(Billboard.name)
+    private readonly boards: Model<Billboard>,
     private readonly partners: MediaPartnerService,
   ) {}
 
   async create(dto: CreateMediaPartnerIdDto) {
-    const code = dto.code.trim().toUpperCase();
+    const code = normalizeCode(dto.code);
     const partner = dto.mediaPartnerId
-      ? await this.partners.findOne({ id: dto.mediaPartnerId })
+      ? await this.partners.findActive(dto.mediaPartnerId)
       : null;
 
     try {
-      return await this.ids.create({
+      const created = await this.ids.create({
         code,
         mediaPartnerId: partner?._id ?? null,
       });
+      return this.getOne(created._id.toString());
     } catch (error: unknown) {
-      if (error instanceof mongo.MongoServerError && error.code === 11000) {
-        throw new ConflictException('This media partner ID already exists');
-      }
-      throw error;
+      throw this.mapDuplicate(error);
     }
   }
 
-  list() {
+  /** The Partner IDs table: ?page, ?limit, ?search, ?status. */
+  async list(query: ListMediaPartnerIdsQuery) {
+    const filter: QueryFilter<MediaPartnerId> = {};
+
+    if (query.status === MediaPartnerIdStatus.ASSIGNED) {
+      filter.mediaPartnerId = { $ne: null };
+    } else if (query.status === MediaPartnerIdStatus.UNASSIGNED) {
+      filter.mediaPartnerId = null;
+    }
+
+    if (query.search) {
+      const pattern = new RegExp(escapeRegex(query.search), 'i');
+      const partnerIds = await this.partners.findIdsMatching(pattern);
+
+      filter.$or = [
+        { code: pattern },
+        ...(partnerIds.length ? [{ mediaPartnerId: { $in: partnerIds } }] : []),
+      ];
+    }
+
+    const { page, limit } = query;
+
+    const [count, items] = await Promise.all([
+      this.ids.countDocuments(filter).exec(),
+      this.ids
+        .find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .populate('mediaPartnerId', PARTNER_FIELDS)
+        .lean<IdWithPartner[]>()
+        .exec(),
+    ]);
+
+    const totalPages = Math.ceil(count / limit);
+
+    return {
+      count,
+      limit,
+      totalPages,
+      nextPage: page + 1 > totalPages ? null : page + 1,
+      currentPage: page,
+      foundItems: items.map((item) => this.toView(item)),
+    };
+  }
+
+  /** Every code, for the board form's Partner ID dropdown. */
+  options() {
     return this.ids
       .find()
       .select('code mediaPartnerId')
@@ -45,10 +127,143 @@ export class MediaPartnerIdService {
       .exec();
   }
 
-  async findByCode(code: string) {
-    return this.ids
-      .findOne({ code: code.trim().toUpperCase() })
+  async getOne(id: string) {
+    const item = await this.ids
+      .findById(id)
+      .populate('mediaPartnerId', PARTNER_FIELDS)
+      .lean<IdWithPartner>()
       .orFail(new NotFoundException('Media partner ID not found'))
       .exec();
+
+    return this.toView(item);
+  }
+
+  /**
+   * Edit ID, Assign to partner and Unassign ID. A new code is written to
+   * the boards that use the old one in the same transaction, so no board
+   * is left pointing at a code that no longer exists.
+   */
+  async update(id: string, dto: UpdateMediaPartnerIdDto) {
+    const current = await this.ids
+      .findById(id)
+      .orFail(new NotFoundException('Media partner ID not found'))
+      .exec();
+
+    const set: Partial<MediaPartnerId> = {};
+
+    if (dto.mediaPartnerId !== undefined) {
+      set.mediaPartnerId = dto.mediaPartnerId
+        ? (await this.partners.findActive(dto.mediaPartnerId))._id
+        : null;
+    }
+
+    const newCode =
+      dto.code === undefined ? undefined : normalizeCode(dto.code);
+    const renamed = newCode !== undefined && newCode !== current.code;
+    if (renamed) set.code = newCode;
+
+    if (Object.keys(set).length === 0) return this.getOne(id);
+
+    const session = await this.ids.startSession();
+    try {
+      await session.withTransaction(async () => {
+        await this.ids.updateOne(
+          { _id: current._id },
+          { $set: set },
+          { session },
+        );
+
+        if (renamed) {
+          await this.boards.updateMany(
+            { partnerId: current.code },
+            { $set: { partnerId: newCode } },
+            { session },
+          );
+        }
+      });
+    } catch (error: unknown) {
+      throw this.mapDuplicate(error);
+    } finally {
+      await session.endSession();
+    }
+
+    return this.getOne(id);
+  }
+
+  /** Refused while boards use the code: move them to another ID first. */
+  async remove(id: string) {
+    const current = await this.ids
+      .findById(id)
+      .orFail(new NotFoundException('Media partner ID not found'))
+      .exec();
+
+    const boardCount = await this.boards
+      .countDocuments({ partnerId: current.code })
+      .exec();
+
+    if (boardCount > 0) {
+      throw new ConflictException(
+        `${current.code} is used by ${boardCount} board${boardCount === 1 ? '' : 's'}. Move ${boardCount === 1 ? 'it' : 'them'} to another partner ID before deleting it.`,
+      );
+    }
+
+    await this.ids.deleteOne({ _id: current._id }).exec();
+    return { id, deleted: true };
+  }
+
+  /**
+   * False when the code belongs to a partner whose registration is not
+   * approved yet. Codes without a partner, and partners from before self
+   * sign-up, count as verified.
+   */
+  async isPartnerVerified(code?: string | null) {
+    if (!code) return true;
+    const item = await this.ids
+      .findOne({ code: normalizeCode(code) })
+      .populate<{
+        mediaPartnerId: { verificationStatus?: string } | null;
+      }>('mediaPartnerId', 'verificationStatus')
+      .lean()
+      .exec();
+    const status = item?.mediaPartnerId?.verificationStatus;
+    return (
+      !status || !(UNVERIFIED_PARTNER_STATUSES as string[]).includes(status)
+    );
+  }
+
+  async findByCode(code: string) {
+    return this.ids
+      .findOne({ code: normalizeCode(code) })
+      .orFail(new NotFoundException('Media partner ID not found'))
+      .exec();
+  }
+
+  private toView(item: IdWithPartner) {
+    const partner = item.mediaPartnerId;
+
+    return {
+      _id: item._id.toString(),
+      code: item.code,
+      status: partner
+        ? MediaPartnerIdStatus.ASSIGNED
+        : MediaPartnerIdStatus.UNASSIGNED,
+      partner: partner
+        ? {
+            _id: partner._id.toString(),
+            email: partner.email,
+            fullName: partner.fullName ?? null,
+            businessName: partner.businessName ?? null,
+          }
+        : null,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+    };
+  }
+
+  private mapDuplicate(error: unknown) {
+    if (error instanceof mongo.MongoServerError && error.code === 11000) {
+      return new ConflictException('This media partner ID already exists');
+    }
+    return error;
   }
 }
