@@ -174,10 +174,8 @@ export class AdminOrderController {
     description:
       'Groups all bookings by creation date in Africa/Lagos, sorted oldest first. Weeks start Monday. Returns { period, timezone, groups: [{ start, total }] }. Only periods containing bookings are returned; start is an ISO date identifying the period boundary.',
   })
-  @ApiOk(
-    'Admin check is currently switched off in code, so any signed-in user gets this',
-    bookingTotalsExample,
-  )
+  @ApiAdminOnly()
+  @ApiOk('Booking totals', bookingTotalsExample)
   @ApiBadRequest()
   getBookingTotals(
     @Token() token: TokenDto,
@@ -188,9 +186,9 @@ export class AdminOrderController {
     )
     period: BookingPeriodEnum = BookingPeriodEnum.WEEK,
   ) {
-    // if (token?.data?.role !== RolesEnum.ADMIN) {
-    //   throw new ForbiddenException('Admin access required');
-    // }
+    if (token?.data?.role !== RolesEnum.ADMIN) {
+      throw new ForbiddenException('Admin access required');
+    }
 
     return this.orderService.getBookingTotals(period);
   }
@@ -203,19 +201,17 @@ export class AdminOrderController {
     description:
       'Counts bookings by creation date, optionally filtered by booking status. Weeks start Monday in Africa/Lagos. Period ends are exclusive. Percentage change is null when only the previous total is zero.',
   })
-  @ApiOk(
-    'Admin check is currently switched off in code, so any signed-in user gets this',
-    weeklyComparisonExample,
-  )
+  @ApiAdminOnly()
+  @ApiOk('Weekly comparison', weeklyComparisonExample)
   @ApiBadRequest()
   getWeeklyBookingComparison(
     @Token() token: TokenDto,
     @Query('status', new ParseEnumPipe(OrderStatusEnum, { optional: true }))
     status?: OrderStatusEnum,
   ) {
-    // if (token?.data?.role !== RolesEnum.ADMIN) {
-    //   throw new ForbiddenException('Admin access required');
-    // }
+    if (token?.data?.role !== RolesEnum.ADMIN) {
+      throw new ForbiddenException('Admin access required');
+    }
 
     return this.orderService.getWeeklyBookingComparison(status);
   }
