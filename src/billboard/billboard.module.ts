@@ -22,6 +22,10 @@ import {
 } from './schema/board-stats-snapshot.schema';
 import { BoardStatsService } from './service/board-stats.service';
 import { ActivityModule } from 'src/activity/activity.module';
+import {
+  BoardWatch,
+  BoardWatchSchema,
+} from 'src/watch-board/schema/board-watch.schema';
 
 @Module({
   // Order matters: the prefixed controllers must register before
@@ -47,6 +51,8 @@ import { ActivityModule } from 'src/activity/activity.module';
       // Read on delete: active bookings block it; carts are cleaned up.
       { name: Booking.name, schema: BookingSchema },
       { name: Cart.name, schema: CartSchema },
+      // Watch Board: views are recorded here; watches go with their board.
+      { name: BoardWatch.name, schema: BoardWatchSchema },
     ]),
     MediaPartnerIdModule,
     DiscountModule,
