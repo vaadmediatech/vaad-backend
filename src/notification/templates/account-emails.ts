@@ -102,3 +102,98 @@ export function customerVerifyEmailTemplate(name: string, link: string) {
      <p>This link works for 24 hours.</p>`,
   );
 }
+
+export function customerDeactivatedTemplate(name: string, reason: string) {
+  return layout(
+    'Your account is deactivated',
+    `<p>Hi ${escapeHtml(name || 'there')},</p>
+     <p>Your VAAD account has been deactivated, so you cannot log in for now.</p>
+     <p style="background:#fff5e6;padding:12px;border-radius:6px;white-space:pre-line">${escapeHtml(reason)}</p>
+     <p>Your bookings and payment history are kept. Reply to this email or contact VAAD support if you think this is a mistake.</p>`,
+  );
+}
+
+export function customerReactivatedTemplate(name: string, link: string) {
+  return layout(
+    'Your account is active again',
+    `<p>Hi ${escapeHtml(name || 'there')},</p>
+     <p>Your VAAD account has been activated again. You can log in and book billboards.</p>
+     ${button(link, 'Log in')}`,
+  );
+}
+
+export function boardAvailableTemplate(
+  name: string,
+  board: { name: string; location: string },
+  link: string,
+) {
+  return layout(
+    'A board you are watching is available',
+    `<p>Hi ${escapeHtml(name || 'there')},</p>
+     <p>Good news: a billboard on your watch list is now available to book.</p>
+     <p style="background:#eef7fb;padding:12px;border-radius:6px"><strong>${escapeHtml(board.name)}</strong><br />${escapeHtml(board.location)}</p>
+     <p>Book it before someone else does.</p>
+     ${button(link, 'View board')}`,
+  );
+}
+
+export function watchNudgeTemplate(
+  name: string,
+  boards: { name: string; location: string; available: boolean }[],
+  link: string,
+) {
+  const rows = boards
+    .map(
+      (board) =>
+        `<li style="margin:6px 0"><strong>${escapeHtml(board.name)}</strong>, ${escapeHtml(board.location)}${board.available ? ' <span style="color:#0a7a3d">(available now)</span>' : ''}</li>`,
+    )
+    .join('');
+  return layout(
+    'Still interested in these billboards?',
+    `<p>Hi ${escapeHtml(name || 'there')},</p>
+     <p>You are watching these billboards on VAAD:</p>
+     <ul style="padding-left:18px">${rows}</ul>
+     <p>Our team is happy to help you plan your campaign.</p>
+     ${button(link, 'View your boards')}`,
+  );
+}
+
+/**
+ * Manage > Nudge Customer. The admin's message is optional (required for a
+ * custom nudge) and shown as typed, escaped.
+ */
+export function customerNudgeTemplate({
+  name,
+  title,
+  intro,
+  message,
+  items = [],
+  link,
+  label,
+  footnote,
+}: {
+  name: string;
+  title: string;
+  intro?: string;
+  message?: string | null;
+  items?: string[];
+  link: string;
+  label: string;
+  footnote?: string;
+}) {
+  const note = message?.trim()
+    ? `<p style="white-space:pre-line;border-left:3px solid #0073a8;padding-left:12px">${escapeHtml(message.trim())}</p>`
+    : '';
+  const list = items.length
+    ? `<ul style="padding-left:18px">${items.map((item) => `<li style="margin:6px 0">${escapeHtml(item)}</li>`).join('')}</ul>`
+    : '';
+  return layout(
+    title,
+    `<p>Hi ${escapeHtml(name || 'there')},</p>
+     ${intro ? `<p>${escapeHtml(intro)}</p>` : ''}
+     ${list}
+     ${note}
+     ${button(link, label)}
+     ${footnote ? `<p>${escapeHtml(footnote)}</p>` : ''}`,
+  );
+}

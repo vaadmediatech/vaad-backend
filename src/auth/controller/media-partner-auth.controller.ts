@@ -15,6 +15,7 @@ import {
   Post,
   Res,
   UnauthorizedException,
+  ValidationPipe,
 } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
@@ -42,6 +43,7 @@ import {
   PASSWORD_RULES,
   PasswordResetService,
   REUSED_PASSWORD,
+  ResetAudienceEnum,
 } from '../service/password-reset.service';
 import { MediaPartnerService } from 'src/media-partner/service/media-partner.service';
 import { PartnerVerificationStatusEnum } from 'src/media-partner/enum/partner-onboarding.enum';
@@ -57,6 +59,7 @@ import {
 import { ApiCreatedResponse } from '@nestjs/swagger';
 import {
   partnerEmailSentExamples,
+  partnerResetSentExamples,
   partnerSessionExample,
   partnerSignUpExamples,
 } from 'src/media-partner/docs/onboarding.examples';
@@ -257,9 +260,9 @@ export class MediaAuthController {
   @ApiOperation({
     summary: 'Forgot password',
     description:
-      'Emails a reset link (valid 30 minutes) to {FRONTEND_MEDIA_PARTNER_BASEURL}/auth/reset-password?data=<base64 {token, email}>. The reset page decodes data and sends token, email and the new password to POST /auth/media-partners/reset-password (no login). Always answers { success: true }, so it does not reveal which emails have accounts. Asking again makes the older link stop working. Outside production the response also has token and link, for testing.',
+      'Emails a reset link (valid 30 minutes) to {FRONTEND_MEDIA_PARTNER_BASEURL}/auth/reset-password?data=<base64 {token}>. The reset page decodes data and sends the token and the new password to POST /auth/media-partners/reset-password (no login). Always answers { success: true }, so it does not reveal which emails have accounts. Asking again makes the older link stop working. Outside production the response also has token and link, for testing.',
   })
-  @ApiOkExamples('Always success', partnerEmailSentExamples)
+  @ApiOkExamples('Always success', partnerResetSentExamples)
   async forgetPassword(@Body() { email }: ForgetPasswordDto) {
     const partner = await this.mediaPartnerService
       .findOne({ email })
@@ -271,6 +274,7 @@ export class MediaAuthController {
       {
         baseUrl: this.FRONTEND_MEDIA_PARTNER_BASEURL,
         subject: 'Reset your VAAD password',
+        audience: ResetAudienceEnum.MEDIA_PARTNER,
       },
     );
   }
@@ -386,10 +390,15 @@ export class MediaAuthController {
   @HttpCode(200)
   @ApiOperation({
     summary: 'Reset password (from the email link)',
-    description: `No login needed. The reset link is {FRONTEND_MEDIA_PARTNER_BASEURL}/auth/reset-password?data=<base64 JSON>; decode data to get { token, email } and send them with the new password (Confirm Password is checked on the page). The link works once, for 30 minutes. The new password must differ from the current one (400, and the link keeps working so they can try another). On success the partner is logged out everywhere and logs in with the new password. ${PASSWORD_RULES}`,
+    description: `No login needed. The reset link is {FRONTEND_MEDIA_PARTNER_BASEURL}/auth/reset-password?data=<base64 JSON>; decode data to get { token } and send it with the new password (no email needed: the token identifies the account; Confirm Password is checked on the page). The link works once, for 30 minutes. The new password must differ from the current one (400, and the link keeps working so they can try another). On success the partner is logged out everywhere and logs in with the new password. ${PASSWORD_RULES}`,
   })
   @ApiOk('Password changed; log in with the new one', { success: true })
-  @ApiBadRequest(REUSED_PASSWORD, 'password is not strong enough')
+  @ApiBadRequest(
+    REUSED_PASSWORD,
+    'password is not strong enough',
+    'token should not be empty',
+    'property email should not exist',
+  )
   @ApiUnauthorizedResponse({
     description: INVALID_RESET_LINK,
     schema: {
@@ -400,13 +409,21 @@ export class MediaAuthController {
       },
     },
   })
-  resetPassword(@Body() dto: ResetPasswordWithTokenDto) {
-    return this.passwordReset.reset(dto, async (address) => {
-      const partner = await this.mediaPartnerService
-        .findOne({ email: address })
-        .catch(() => null);
-      return partner && !partner.deletedAt ? partner._id.toString() : null;
-    });
+  resetPassword(
+    // Only token and password: anything else (such as email) is a 400.
+    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    dto: ResetPasswordWithTokenDto,
+  ) {
+    return this.passwordReset.reset(
+      dto,
+      ResetAudienceEnum.MEDIA_PARTNER,
+      async (address) => {
+        const partner = await this.mediaPartnerService
+          .findOne({ email: address })
+          .catch(() => null);
+        return partner && !partner.deletedAt ? partner._id.toString() : null;
+      },
+    );
   }
 
   private verifyLink(email: string, token: string) {

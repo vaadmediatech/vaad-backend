@@ -30,8 +30,11 @@ export const customerSessionExample = {
 
 const verifyLink =
   'https://vaad.example/auth/verify-email?data=eyJ0b2tlbiI6IjdLMk00UTFaWEIiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9';
+/** Reset tokens are 32 random bytes (base64url); the link carries only the token. */
+export const RESET_TOKEN_EXAMPLE =
+  'q3Xr9mJb2kVd7sQwYt1LzN8cH5pE0aUfGiRoKy4xBvM';
 const resetLink =
-  'https://vaad.example/auth/reset-password?data=eyJ0b2tlbiI6IjdLMk00UTFaWEIiLCJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSJ9';
+  'https://vaad.example/auth/reset-password?data=eyJ0b2tlbiI6InEzWHI5bUpiMmtWZDdzUXdZdDFMek44Y0g1cEUwYVVmR2lSb0t5NHhCdk0ifQ==';
 
 export const customerSignUpExamples = {
   production: {
@@ -48,16 +51,19 @@ export const customerSignUpExamples = {
   },
 };
 
-const emailSent = (link: string) => ({
+const emailSent = (link: string, token = '7K2M4Q1ZXB') => ({
   production: {
     summary: 'In production (always the same)',
     value: { success: true },
   },
   testing: {
     summary: 'Outside production, when an email was sent',
-    value: { success: true, token: '7K2M4Q1ZXB', link },
+    value: { success: true, token, link },
   },
 });
 
 export const customerVerifySentExamples = emailSent(verifyLink);
-export const customerResetSentExamples = emailSent(resetLink);
+export const customerResetSentExamples = emailSent(
+  resetLink,
+  RESET_TOKEN_EXAMPLE,
+);

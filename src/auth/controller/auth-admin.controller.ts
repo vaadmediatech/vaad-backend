@@ -15,6 +15,7 @@ import {
   Post,
   Res,
   UnauthorizedException,
+  ValidationPipe,
 } from '@nestjs/common';
 import {
   ForgetPasswordDto,
@@ -29,6 +30,7 @@ import {
   PASSWORD_RULES,
   PasswordResetService,
   REUSED_PASSWORD,
+  ResetAudienceEnum,
 } from '../service/password-reset.service';
 import {
   ApiBadRequest,
@@ -224,7 +226,7 @@ export class AdminAuthController {
   @ApiOperation({
     summary: 'Forgot password',
     description:
-      'Emails a reset link (valid 30 minutes) to {FRONTEND_ADMIN_BASEURL}/auth/reset-password?data=<base64 {token, email}>. The reset page decodes data and sends token, email and the new password to POST /auth/admins/reset-password. Always answers { success: true }, so it does not reveal which emails are admins. Asking again makes the older link stop working. Outside production the response also has token and link, for testing.',
+      'Emails a reset link (valid 30 minutes) to {FRONTEND_ADMIN_BASEURL}/auth/reset-password?data=<base64 {token}>. The reset page decodes data and sends the token and the new password to POST /auth/admins/reset-password. Always answers { success: true }, so it does not reveal which emails are admins. Asking again makes the older link stop working. Outside production the response also has token and link, for testing.',
   })
   @ApiOkExamples('Always success', {
     sent: { summary: 'In production', value: { success: true } },
@@ -232,8 +234,8 @@ export class AdminAuthController {
       summary: 'Outside production (for testing)',
       value: {
         success: true,
-        token: '7K2M4Q1ZXB',
-        link: 'https://admin.vaad.example/auth/reset-password?data=eyJ0b2tlbiI6IjdLMk00UTFaWEIiLCJlbWFpbCI6Im9wc0B2YWFkLmV4YW1wbGUifQ==',
+        token: 'q3Xr9mJb2kVd7sQwYt1LzN8cH5pE0aUfGiRoKy4xBvM',
+        link: 'https://admin.vaad.example/auth/reset-password?data=eyJ0b2tlbiI6InEzWHI5bUpiMmtWZDdzUXdZdDFMek44Y0g1cEUwYVVmR2lSb0t5NHhCdk0ifQ==',
       },
     },
   })
@@ -245,6 +247,7 @@ export class AdminAuthController {
       {
         baseUrl: this.FRONTEND_ADMIN_BASEURL,
         subject: 'Reset your VAAD admin password',
+        audience: ResetAudienceEnum.ADMIN,
       },
     );
   }
@@ -354,11 +357,16 @@ export class AdminAuthController {
   @ApiOperation({
     summary: 'Reset password (from the email link)',
     description:
-      'No login needed. The reset link is {FRONTEND_ADMIN_BASEURL}/auth/reset-password?data=<base64 JSON>; decode data to get { token, email } and send them with the new password. The link works once, for 30 minutes. On success the admin is logged out everywhere and logs in with the new password. The new password must differ from the current one (400, and the link keeps working so they can try another). ' +
+      'No login needed. The reset link is {FRONTEND_ADMIN_BASEURL}/auth/reset-password?data=<base64 JSON>; decode data to get { token } and send it with the new password (no email needed: the token identifies the account). The link works once, for 30 minutes. On success the admin is logged out everywhere and logs in with the new password. The new password must differ from the current one (400, and the link keeps working so they can try another). ' +
       PASSWORD_RULES,
   })
   @ApiOk('Password changed; log in with the new one', { success: true })
-  @ApiBadRequest(REUSED_PASSWORD, 'password is not strong enough')
+  @ApiBadRequest(
+    REUSED_PASSWORD,
+    'password is not strong enough',
+    'token should not be empty',
+    'property email should not exist',
+  )
   @ApiUnauthorizedResponse({
     description: INVALID_RESET_LINK,
     schema: {
@@ -369,12 +377,20 @@ export class AdminAuthController {
       },
     },
   })
-  resetPassword(@Body() dto: ResetPasswordWithTokenDto) {
-    return this.passwordReset.reset(dto, async (address) => {
-      const admin = await this.adminService
-        .findOne({ email: address })
-        .catch(() => null);
-      return admin ? admin._id.toString() : null;
-    });
+  resetPassword(
+    // Only token and password: anything else (such as email) is a 400.
+    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    dto: ResetPasswordWithTokenDto,
+  ) {
+    return this.passwordReset.reset(
+      dto,
+      ResetAudienceEnum.ADMIN,
+      async (address) => {
+        const admin = await this.adminService
+          .findOne({ email: address })
+          .catch(() => null);
+        return admin ? admin._id.toString() : null;
+      },
+    );
   }
 }
