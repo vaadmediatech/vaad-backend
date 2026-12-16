@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -268,3 +268,13 @@ export class UpdateAdminBillboardDto {
   @MaxLength(500)
   description?: string;
 }
+
+/**
+ * A media partner editing their own board. Same fields as the admin form
+ * except approvalStatus: every edit sends the board back to Pending.
+ * partnerId can only move the board to another code assigned to them.
+ */
+export class UpdatePartnerBillboardDto extends OmitType(
+  UpdateAdminBillboardDto,
+  ['approvalStatus'] as const,
+) {}
