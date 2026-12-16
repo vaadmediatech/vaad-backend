@@ -22,6 +22,11 @@ export enum ActivityTypeEnum {
   PARTNER_SUSPENDED = 'PARTNER_SUSPENDED',
   PARTNER_REACTIVATED = 'PARTNER_REACTIVATED',
   PARTNER_DELETED = 'PARTNER_DELETED',
+  CUSTOMER_DETAILS_UPDATED = 'CUSTOMER_DETAILS_UPDATED',
+  CUSTOMER_DEACTIVATED = 'CUSTOMER_DEACTIVATED',
+  CUSTOMER_REACTIVATED = 'CUSTOMER_REACTIVATED',
+  CUSTOMER_DELETED = 'CUSTOMER_DELETED',
+  CUSTOMER_NUDGED = 'CUSTOMER_NUDGED',
 }
 
 export enum ActivityEntityEnum {
@@ -29,6 +34,7 @@ export enum ActivityEntityEnum {
   BOOKING = 'Booking',
   BILLBOARD = 'Billboard',
   MEDIA_PARTNER = 'MediaPartner',
+  CUSTOMER = 'User',
 }
 
 /** Each type's tab and the label shown in the Activity column. */
@@ -95,5 +101,25 @@ export const ACTIVITY_TYPES: Record<
   [ActivityTypeEnum.PARTNER_DELETED]: {
     category: ActivityCategoryEnum.OTHER,
     title: 'Media partner deleted',
+  },
+  [ActivityTypeEnum.CUSTOMER_DETAILS_UPDATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Customer details updated',
+  },
+  [ActivityTypeEnum.CUSTOMER_DEACTIVATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Customer deactivated',
+  },
+  [ActivityTypeEnum.CUSTOMER_REACTIVATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Customer activated',
+  },
+  [ActivityTypeEnum.CUSTOMER_DELETED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Customer deleted',
+  },
+  [ActivityTypeEnum.CUSTOMER_NUDGED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Customer nudged',
   },
 };
