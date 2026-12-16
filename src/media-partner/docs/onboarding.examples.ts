@@ -11,6 +11,52 @@ const file = (name: string, type: string, size: number) => ({
   uploadedAt: '2026-10-12T09:24:00.000Z',
 });
 
+const pendingReview = {
+  status: 'PENDING',
+  reason: null,
+  reasonLabel: null,
+  message: null,
+  reviewedAt: null,
+};
+const approvedReview = {
+  ...pendingReview,
+  status: 'APPROVED',
+  reviewedAt: '2026-10-13T09:50:00.000Z',
+};
+const rejectedReview = {
+  status: 'REJECTED',
+  reason: 'UNREADABLE',
+  reasonLabel: 'Document is blurry or unreadable',
+  message:
+    'The uploaded document is unclear or unreadable. Please upload a clearer copy.',
+  reviewedAt: '2026-10-13T09:52:00.000Z',
+};
+
+type Review = {
+  status: string;
+  reason: string | null;
+  reasonLabel: string | null;
+  message: string | null;
+  reviewedAt: string | null;
+};
+const documents = (cac: Review, vat: Review, ssaa: Review) => ({
+  cacCertificate: {
+    ...file('CAC_Certificate_OOH_Agency.pdf', 'application/pdf', 1258291),
+    label: 'CAC Certificate',
+    review: cac,
+  },
+  vatCertificate: {
+    ...file('VAT_Registration_OOH_Agency.pdf', 'application/pdf', 1258291),
+    label: 'VAT Registration Certificate',
+    review: vat,
+  },
+  ssaaLicense: {
+    ...file('SSAAs_License.pdf', 'application/pdf', 1258291),
+    label: 'State Signage and Advertisement Agencies (SSAAs) License',
+    review: ssaa,
+  },
+});
+
 const contact = {
   fullName: 'John Doe',
   designation: 'Manager',
@@ -26,21 +72,10 @@ const complete = {
   verifiedAt: null,
   business: {
     businessName: 'Skyline Media Ltd',
+    businessType: 'Outdoor Media Agency',
     address: 'Palmview, Lagos',
     logo: file('company_logo.png', 'image/png', 430080),
-    documents: {
-      cacCertificate: file(
-        'CAC_Certificate_OOH_Agency.pdf',
-        'application/pdf',
-        1258291,
-      ),
-      vatCertificate: file(
-        'VAT_Registration_OOH_Agency.pdf',
-        'application/pdf',
-        1258291,
-      ),
-      ssaaLicense: file('SSAAs_License.pdf', 'application/pdf', 1258291),
-    },
+    documents: documents(pendingReview, pendingReview, pendingReview),
     complete: true,
   },
   contacts: {
@@ -80,8 +115,18 @@ const admin = {
   fullName: 'John Doe',
   email: 'john@skylinemedia.com',
   partnerCode: null,
+  partnerCodes: [],
+  nextPartnerCode: 'MP-VAAD-001',
   accountStatus: 'ACTIVE',
+  status: 'PENDING',
+  suspension: null,
+  boardCount: 0,
   createdAt: '2026-10-12T09:00:00.000Z',
+  canApprove: false,
+  canDecline: true,
+  canReviewDocuments: true,
+  canSuspend: true,
+  canReactivate: false,
 };
 
 export const onboardingExamples = {
@@ -91,6 +136,7 @@ export const onboardingExamples = {
       ...complete,
       business: {
         businessName: null,
+        businessType: null,
         address: null,
         logo: null,
         documents: {
@@ -145,23 +191,51 @@ export const onboardingExamples = {
   readyToSubmit: { summary: 'All steps done', value: complete },
   submitted: { summary: 'Submitted: Pending Verification', value: submitted },
   rejected: {
-    summary: 'Rejected: fix and submit again',
+    summary: 'Declined: replace the rejected document and submit again',
     value: {
       ...submitted,
+      business: {
+        ...submitted.business,
+        documents: documents(approvedReview, rejectedReview, approvedReview),
+      },
       verificationStatus: 'REJECTED',
       verificationNote:
-        'The CAC certificate is not readable. Please upload a clearer copy.',
+        'VAT Registration Certificate: The uploaded document is unclear or unreadable. Please upload a clearer copy.',
       verifiedAt: '2026-10-13T10:00:00.000Z',
       sections: { ...submitted.sections, documentVerification: 'REJECTED' },
       canEdit: true,
       canSubmit: true,
     },
   },
-  approved: {
+  approvedForPartner: {
     summary: 'Approved',
+    value: {
+      ...submitted,
+      business: {
+        ...submitted.business,
+        documents: documents(approvedReview, approvedReview, approvedReview),
+      },
+      verificationStatus: 'APPROVED',
+      verifiedAt: '2026-10-13T10:00:00.000Z',
+      sections: { ...submitted.sections, documentVerification: 'APPROVED' },
+    },
+  },
+  approved: {
+    summary: 'Approved: Partner ID made, partner Active',
     value: {
       ...admin,
       ...submitted,
+      partnerCode: 'MP-VAAD-001',
+      partnerCodes: ['MP-VAAD-001'],
+      nextPartnerCode: null,
+      status: 'ACTIVE',
+      canApprove: false,
+      canDecline: false,
+      canReviewDocuments: false,
+      business: {
+        ...submitted.business,
+        documents: documents(approvedReview, approvedReview, approvedReview),
+      },
       verificationStatus: 'APPROVED',
       verifiedAt: '2026-10-13T10:00:00.000Z',
       sections: { ...submitted.sections, documentVerification: 'APPROVED' },
@@ -170,6 +244,81 @@ export const onboardingExamples = {
   adminView: {
     summary: 'Under review (admin view)',
     value: { ...admin, ...submitted },
+  },
+  documentsApproved: {
+    summary: 'All 3 documents approved: Approve & Activate enabled',
+    value: {
+      ...admin,
+      ...submitted,
+      canApprove: true,
+      business: {
+        ...submitted.business,
+        documents: documents(approvedReview, approvedReview, approvedReview),
+      },
+    },
+  },
+  documentRejected: {
+    summary: 'One document rejected: Approve disabled, Decline available',
+    value: {
+      ...admin,
+      ...submitted,
+      business: {
+        ...submitted.business,
+        documents: documents(approvedReview, rejectedReview, approvedReview),
+      },
+    },
+  },
+  declined: {
+    summary: 'Declined: the rejected documents were sent to the partner',
+    value: {
+      ...admin,
+      ...submitted,
+      status: 'DECLINED',
+      verificationStatus: 'REJECTED',
+      verificationNote:
+        'VAT Registration Certificate: The uploaded document is unclear or unreadable. Please upload a clearer copy.',
+      verifiedAt: '2026-10-13T10:00:00.000Z',
+      sections: { ...submitted.sections, documentVerification: 'REJECTED' },
+      canEdit: true,
+      canSubmit: true,
+      canApprove: false,
+      canDecline: false,
+      canReviewDocuments: false,
+      business: {
+        ...submitted.business,
+        documents: documents(approvedReview, rejectedReview, approvedReview),
+      },
+    },
+  },
+  suspended: {
+    summary: 'Suspended (details page)',
+    value: {
+      ...admin,
+      ...submitted,
+      partnerCode: 'MP-VAAD-001',
+      partnerCodes: ['MP-VAAD-001'],
+      nextPartnerCode: null,
+      accountStatus: 'SUSPENDED',
+      status: 'SUSPENDED',
+      suspension: {
+        reason: 'TERMS_VIOLATION',
+        note: null,
+        suspendedAt: '2026-11-02T08:00:00.000Z',
+      },
+      boardCount: 24,
+      verificationStatus: 'APPROVED',
+      verifiedAt: '2026-10-13T10:00:00.000Z',
+      sections: { ...submitted.sections, documentVerification: 'APPROVED' },
+      canApprove: false,
+      canDecline: false,
+      canReviewDocuments: false,
+      canSuspend: false,
+      canReactivate: true,
+      business: {
+        ...submitted.business,
+        documents: documents(approvedReview, approvedReview, approvedReview),
+      },
+    },
   },
 };
 

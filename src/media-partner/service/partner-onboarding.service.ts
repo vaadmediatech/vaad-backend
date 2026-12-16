@@ -28,18 +28,28 @@ import {
   registrationApprovedTemplate,
   registrationRejectedTemplate,
 } from 'src/notification/templates/account-emails';
+import { UserStatusEnum } from 'src/users/dto/user.dto';
 import {
   PartnerBusinessDto,
   PartnerContactsDto,
   PartnerLocationsDto,
+  ReviewDocumentDto,
   VerifyPartnerDto,
 } from '../dto/onboarding.dto';
 import {
+  DOCUMENT_KEYS,
+  DOCUMENT_LABELS,
+  DOCUMENT_REJECTION_REASONS,
+  DocumentReviewStatusEnum,
+  PARTNER_DOCUMENT_KINDS,
+  PartnerAccountStatusEnum,
+  PartnerDocumentKind,
   PartnerFileKindEnum,
   PartnerLocationEnum,
   PartnerVerificationStatusEnum,
 } from '../enum/partner-onboarding.enum';
-import { MediaPartner } from '../schema/media-partner.schema';
+import { DocumentReview, MediaPartner } from '../schema/media-partner.schema';
+import { isDuplicateKey, PartnerCodeService } from './partner-code.service';
 
 const MB = 1024 * 1024;
 
@@ -78,6 +88,49 @@ export const verificationOf = (partner: {
   verificationStatus?: PartnerVerificationStatusEnum;
 }) => partner.verificationStatus ?? PartnerVerificationStatusEnum.APPROVED;
 
+/** Suspended accounts (DEACTIVATED is the older word for it). */
+export const SUSPENDED_STATUSES = [
+  UserStatusEnum.SUSPENDED,
+  UserStatusEnum.DEACTIVATED,
+];
+
+/** The list's Status: suspension first, then the registration review. */
+export function accountStatusOf(partner: {
+  status?: UserStatusEnum;
+  verificationStatus?: PartnerVerificationStatusEnum;
+}): PartnerAccountStatusEnum {
+  if (partner.status && SUSPENDED_STATUSES.includes(partner.status)) {
+    return PartnerAccountStatusEnum.SUSPENDED;
+  }
+  switch (verificationOf(partner)) {
+    case PartnerVerificationStatusEnum.APPROVED:
+      return PartnerAccountStatusEnum.ACTIVE;
+    case PartnerVerificationStatusEnum.PENDING:
+      return PartnerAccountStatusEnum.PENDING;
+    case PartnerVerificationStatusEnum.REJECTED:
+      return PartnerAccountStatusEnum.DECLINED;
+    default:
+      return PartnerAccountStatusEnum.INCOMPLETE;
+  }
+}
+
+/** One document's review for the screens; no review yet means PENDING. */
+export function documentReviewOf(review?: DocumentReview | null) {
+  const status = review?.status ?? DocumentReviewStatusEnum.PENDING;
+  const rejected = status === DocumentReviewStatusEnum.REJECTED;
+  const preset = review?.reason
+    ? DOCUMENT_REJECTION_REASONS[review.reason]
+    : undefined;
+  return {
+    status,
+    reason: rejected ? (review?.reason ?? null) : null,
+    reasonLabel: rejected ? (preset?.label ?? null) : null,
+    /** The red "Reason: ..." line. */
+    message: rejected ? review?.note || preset?.message || null : null,
+    reviewedAt: review?.reviewedAt ?? null,
+  };
+}
+
 /** What still blocks Submit, in the words the screens use. */
 export function missingForSubmit(partner: Partial<MediaPartner>): string[] {
   const missing: string[] = [];
@@ -112,6 +165,7 @@ export class PartnerOnboardingService {
     private readonly activityService: ActivityService,
     private readonly configService: ConfigService,
     @InjectQueue('EMAIL_QUEUE') private readonly emailQueue: Queue,
+    private readonly codes: PartnerCodeService,
   ) {}
 
   /** Upload one registration file; returns it for the file card. */
@@ -144,26 +198,42 @@ export class PartnerOnboardingService {
       set.businessName = dto.businessName.trim();
     }
     if (dto.address !== undefined) set.address = dto.address.trim();
+    if (dto.businessType !== undefined) {
+      set.businessType = dto.businessType.trim();
+    }
 
-    const files: [keyof PartnerBusinessDto, string][] = [
-      ['logoUrl', 'logo'],
-      ['cacCertificateUrl', 'documents.cacCertificate'],
-      ['vatCertificateUrl', 'documents.vatCertificate'],
-      ['ssaaLicenseUrl', 'documents.ssaaLicense'],
+    const files: [keyof PartnerBusinessDto, string, string | undefined][] = [
+      ['logoUrl', 'logo', partner.logo],
+      [
+        'cacCertificateUrl',
+        'cacCertificate',
+        partner.documents?.cacCertificate,
+      ],
+      [
+        'vatCertificateUrl',
+        'vatCertificate',
+        partner.documents?.vatCertificate,
+      ],
+      ['ssaaLicenseUrl', 'ssaaLicense', partner.documents?.ssaaLicense],
     ];
-    for (const [field, path] of files) {
+    for (const [field, key, current] of files) {
       const url = dto[field];
       if (url === undefined) continue;
+      const path = key === 'logo' ? key : `documents.${key}`;
       if (url === null) {
         unset[path] = 1;
-        continue;
+      } else {
+        if (!this.fileService.isStoredUrl(url)) {
+          throw new BadRequestException(
+            'Upload the file with POST /media-partners/me/files first',
+          );
+        }
+        set[path] = url;
       }
-      if (!this.fileService.isStoredUrl(url)) {
-        throw new BadRequestException(
-          'Upload the file with POST /media-partners/me/files first',
-        );
+      // A replaced or removed document needs a fresh review.
+      if (key !== 'logo' && url !== current) {
+        unset[`documentReviews.${key}`] = 1;
       }
-      set[path] = url;
     }
 
     await this.partners
@@ -237,6 +307,17 @@ export class PartnerOnboardingService {
     }
 
     const now = new Date();
+    // Rejected documents go back for review; approved ones that were not
+    // replaced stay approved.
+    const resetReviews = Object.fromEntries(
+      PARTNER_DOCUMENT_KINDS.map((kind) => DOCUMENT_KEYS[kind])
+        .filter(
+          (key) =>
+            partner.documentReviews?.[key]?.status ===
+            DocumentReviewStatusEnum.REJECTED,
+        )
+        .map((key) => [`documentReviews.${key}`, 1 as const]),
+    );
     const updated = await this.partners
       .findOneAndUpdate(
         {
@@ -255,7 +336,7 @@ export class PartnerOnboardingService {
             termsAcceptedAt: now,
             termsAndConditions: true,
           },
-          $unset: { verificationNote: 1 },
+          $unset: { verificationNote: 1, ...resetReviews },
         },
         { returnDocument: 'after' },
       )
@@ -304,7 +385,71 @@ export class PartnerOnboardingService {
     return this.view(await this.find(partnerId), { admin: true });
   }
 
-  /** Admin: approve, or reject with a reason. Only submitted ones. */
+  /**
+   * Admin: Approve or Reject one document, while the registration is
+   * under review. Approve & Activate needs all 3 approved.
+   */
+  async reviewDocument(
+    partnerId: string,
+    kind: PartnerDocumentKind,
+    dto: ReviewDocumentDto,
+    adminId?: string,
+  ) {
+    const partner = await this.find(partnerId);
+    if (verificationOf(partner) !== PartnerVerificationStatusEnum.PENDING) {
+      throw new BadRequestException(
+        'Documents can only be reviewed while the registration is under review',
+      );
+    }
+    const key = DOCUMENT_KEYS[kind];
+    const fileUrl = partner.documents?.[key];
+    if (!fileUrl) {
+      throw new BadRequestException(
+        `The partner has not uploaded the ${DOCUMENT_LABELS[kind]}`,
+      );
+    }
+    const approved = dto.status === PartnerVerificationStatusEnum.APPROVED;
+    const review: DocumentReview = {
+      status: approved
+        ? DocumentReviewStatusEnum.APPROVED
+        : DocumentReviewStatusEnum.REJECTED,
+      ...(approved
+        ? {}
+        : {
+            reason: dto.reason,
+            ...(dto.note?.trim() ? { note: dto.note.trim() } : {}),
+          }),
+      reviewedAt: new Date(),
+      ...(adminId && Types.ObjectId.isValid(adminId)
+        ? { reviewedBy: new Types.ObjectId(adminId) }
+        : {}),
+    };
+    // Only if the same file is still there and still under review.
+    const updated = await this.partners
+      .findOneAndUpdate(
+        {
+          _id: partner._id,
+          verificationStatus: PartnerVerificationStatusEnum.PENDING,
+          [`documents.${key}`]: fileUrl,
+        },
+        { $set: { [`documentReviews.${key}`]: review } },
+        { returnDocument: 'after' },
+      )
+      .lean<PartnerRow>()
+      .exec();
+    if (!updated) {
+      throw new BadRequestException(
+        'This registration was just changed by someone else. Reload and try again',
+      );
+    }
+    return this.view(updated, { admin: true });
+  }
+
+  /**
+   * Admin: Approve & Activate Partner (all 3 documents approved; makes the
+   * Partner ID if they have none), or Decline application (the rejected
+   * documents' reasons, or a note, are emailed). Only submitted ones.
+   */
   async verify(partnerId: string, dto: VerifyPartnerDto, adminId?: string) {
     const partner = await this.find(partnerId);
     if (verificationOf(partner) !== PartnerVerificationStatusEnum.PENDING) {
@@ -313,27 +458,59 @@ export class PartnerOnboardingService {
       );
     }
     const approved = dto.status === PartnerVerificationStatusEnum.APPROVED;
-    const updated = await this.partners
-      .findOneAndUpdate(
-        {
-          _id: partner._id,
-          verificationStatus: PartnerVerificationStatusEnum.PENDING,
-        },
-        {
-          $set: {
-            verificationStatus: dto.status,
-            verifiedAt: new Date(),
-            ...(adminId && Types.ObjectId.isValid(adminId)
-              ? { verifiedBy: new Types.ObjectId(adminId) }
-              : {}),
-            ...(approved ? {} : { verificationNote: dto.note?.trim() }),
-          },
-          ...(approved ? { $unset: { verificationNote: 1 } } : {}),
-        },
-        { returnDocument: 'after' },
-      )
-      .lean<PartnerRow>()
-      .exec();
+    const reviews = PARTNER_DOCUMENT_KINDS.map((kind) => ({
+      kind,
+      review: documentReviewOf(partner.documentReviews?.[DOCUMENT_KEYS[kind]]),
+    }));
+
+    let note: string | undefined;
+    if (approved) {
+      const notApproved = reviews.filter(
+        ({ review }) => review.status !== DocumentReviewStatusEnum.APPROVED,
+      );
+      if (notApproved.length) {
+        throw new BadRequestException(
+          `Approve every document first: ${notApproved
+            .map(({ kind }) => DOCUMENT_LABELS[kind])
+            .join(', ')}`,
+        );
+      }
+    } else {
+      const rejected = reviews
+        .filter(
+          ({ review }) => review.status === DocumentReviewStatusEnum.REJECTED,
+        )
+        .map(
+          ({ kind, review }) => `${DOCUMENT_LABELS[kind]}: ${review.message}`,
+        );
+      note = [dto.note?.trim(), ...rejected].filter(Boolean).join('\n');
+      if (!note) throw new BadRequestException('Give a reason for rejecting');
+    }
+
+    const changes = {
+      $set: {
+        verificationStatus: dto.status,
+        verifiedAt: new Date(),
+        ...(adminId && Types.ObjectId.isValid(adminId)
+          ? { verifiedBy: new Types.ObjectId(adminId) }
+          : {}),
+        ...(approved ? {} : { verificationNote: note }),
+      },
+      ...(approved ? { $unset: { verificationNote: 1 as const } } : {}),
+    };
+    const updated = approved
+      ? await this.approve(partner, changes)
+      : await this.partners
+          .findOneAndUpdate(
+            {
+              _id: partner._id,
+              verificationStatus: PartnerVerificationStatusEnum.PENDING,
+            },
+            changes,
+            { returnDocument: 'after' },
+          )
+          .lean<PartnerRow>()
+          .exec();
     if (!updated) {
       throw new BadRequestException(
         'This registration was just changed by someone else. Reload and try again',
@@ -374,6 +551,45 @@ export class PartnerOnboardingService {
       );
 
     return this.view(updated, { admin: true });
+  }
+
+  /**
+   * Approve and give the partner their Partner ID together, so an approved
+   * partner always has one. Retries when two approvals pick the same new
+   * code at once.
+   */
+  private async approve(
+    partner: PartnerRow,
+    changes: Parameters<Model<MediaPartner>['updateOne']>[1],
+  ) {
+    for (let attempt = 1; ; attempt++) {
+      const session = await this.partners.startSession();
+      try {
+        let updated: PartnerRow | null = null;
+        await session.withTransaction(async () => {
+          updated = await this.partners
+            .findOneAndUpdate(
+              {
+                _id: partner._id,
+                verificationStatus: PartnerVerificationStatusEnum.PENDING,
+              },
+              changes,
+              { returnDocument: 'after', session },
+            )
+            .lean<PartnerRow>()
+            .exec();
+          if (!updated) return;
+          await this.codes.ensureCode(updated, session);
+        });
+        return updated
+          ? this.partners.findById(partner._id).lean<PartnerRow>().exec()
+          : null;
+      } catch (error) {
+        if (!isDuplicateKey(error) || attempt >= 5) throw error;
+      } finally {
+        await session.endSession();
+      }
+    }
   }
 
   private async find(partnerId: string): Promise<PartnerRow> {
@@ -422,14 +638,84 @@ export class PartnerOnboardingService {
     };
   }
 
+  /** A document's file card with its review (null when not uploaded). */
+  private async documentCard(partner: PartnerRow, kind: PartnerDocumentKind) {
+    const key = DOCUMENT_KEYS[kind];
+    const card = await this.fileCard(partner.documents?.[key]);
+    return card
+      ? {
+          ...card,
+          label: DOCUMENT_LABELS[kind],
+          review: documentReviewOf(partner.documentReviews?.[key]),
+        }
+      : null;
+  }
+
+  /** The admin-only part: Partner ID, status, suspension, buttons. */
+  private async adminFields(partner: PartnerRow) {
+    const status = verificationOf(partner);
+    const accountStatus = accountStatusOf(partner);
+    const codes =
+      (await this.codes.codesFor([partner])).get(partner._id.toString()) ?? [];
+    const boardCount =
+      (
+        await this.codes.boardCounts(new Map([[partner._id.toString(), codes]]))
+      ).get(partner._id.toString()) ?? 0;
+    const allApproved = PARTNER_DOCUMENT_KINDS.every(
+      (kind) =>
+        partner.documentReviews?.[DOCUMENT_KEYS[kind]]?.status ===
+        DocumentReviewStatusEnum.APPROVED,
+    );
+    const pending = status === PartnerVerificationStatusEnum.PENDING;
+    const suspended = accountStatus === PartnerAccountStatusEnum.SUSPENDED;
+    return {
+      fullName: partner.fullName ?? null,
+      email: partner.email,
+      /** The Partner ID column (first code). */
+      partnerCode: codes[0] ?? null,
+      partnerCodes: codes,
+      /** "Generated automatically upon approval": the code approval makes. */
+      nextPartnerCode:
+        codes.length || status === PartnerVerificationStatusEnum.APPROVED
+          ? null
+          : await this.codes.nextCode(),
+      /** Login state: ACTIVE, AWAITING_EMAIL_VERIFICATION or SUSPENDED. */
+      accountStatus: partner.status,
+      /** The list's Status: ACTIVE, PENDING, INCOMPLETE, DECLINED, SUSPENDED. */
+      status: accountStatus,
+      suspension:
+        suspended && partner.suspension
+          ? {
+              reason: partner.suspension.reason,
+              note: partner.suspension.note ?? null,
+              suspendedAt: partner.suspension.at,
+            }
+          : null,
+      boardCount,
+      createdAt: partner.createdAt ?? null,
+      /** Approve & Activate Partner: enabled when every document is approved. */
+      canApprove: pending && allApproved,
+      canDecline: pending,
+      canReviewDocuments: pending,
+      canSuspend: !suspended,
+      canReactivate: suspended,
+    };
+  }
+
+  /** The registration as the partner (or, with admin, the admin) sees it. */
+  async present(partner: PartnerRow, options: { admin?: boolean } = {}) {
+    return this.view(partner, options);
+  }
+
   private async view(partner: PartnerRow, { admin = false } = {}) {
     const status = verificationOf(partner);
-    const [logo, cacCertificate, vatCertificate, ssaaLicense] =
+    const [logo, cacCertificate, vatCertificate, ssaaLicense, adminOnly] =
       await Promise.all([
         this.fileCard(partner.logo),
-        this.fileCard(partner.documents?.cacCertificate),
-        this.fileCard(partner.documents?.vatCertificate),
-        this.fileCard(partner.documents?.ssaaLicense),
+        this.documentCard(partner, PartnerFileKindEnum.CAC_CERTIFICATE),
+        this.documentCard(partner, PartnerFileKindEnum.VAT_CERTIFICATE),
+        this.documentCard(partner, PartnerFileKindEnum.SSAA_LICENSE),
+        admin ? this.adminFields(partner) : Promise.resolve({}),
       ]);
     const contact = (c?: MediaPartner['primaryContact']) =>
       c?.fullName
@@ -458,21 +744,14 @@ export class PartnerOnboardingService {
 
     return {
       partnerId: partner._id,
-      ...(admin
-        ? {
-            fullName: partner.fullName ?? null,
-            email: partner.email,
-            partnerCode: partner.partnerId ?? null,
-            accountStatus: partner.status,
-            createdAt: partner.createdAt ?? null,
-          }
-        : {}),
+      ...adminOnly,
       verificationStatus: status,
       verificationNote: partner.verificationNote ?? null,
       submittedAt: partner.submittedAt ?? null,
       verifiedAt: partner.verifiedAt ?? null,
       business: {
         businessName: partner.businessName ?? null,
+        businessType: partner.businessType ?? null,
         address: partner.address ?? null,
         logo,
         documents: { cacCertificate, vatCertificate, ssaaLicense },

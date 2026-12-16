@@ -13,6 +13,18 @@ import { ActivityModule } from 'src/activity/activity.module';
 import { FileModule } from 'src/file/file.module';
 import { PartnerOnboardingController } from './controller/partner-onboarding.controller';
 import { PartnerOnboardingService } from './service/partner-onboarding.service';
+import { PartnerAdminController } from './controller/partner-admin.controller';
+import { PartnerAdminService } from './service/partner-admin.service';
+import { PartnerCodeService } from './service/partner-code.service';
+import {
+  MediaPartnerId,
+  MediaPartnerIdSchema,
+} from 'src/media-partner-id/schema/media-partner-id.schema';
+import {
+  Billboard,
+  BillboardSchema,
+} from 'src/billboard/schema/billboard.schema';
+import { Booking, BookingSchema } from 'src/order/schema/booking.schema';
 
 @Module({
   imports: [
@@ -22,11 +34,25 @@ import { PartnerOnboardingService } from './service/partner-onboarding.service';
     BullModule.registerQueue({ name: 'EMAIL_QUEUE' }),
     MongooseModule.forFeature([
       { name: MediaPartner.name, schema: MediaPartnerSchema },
+      // Partner IDs (made on approval), their boards, and open bookings.
+      { name: MediaPartnerId.name, schema: MediaPartnerIdSchema },
+      { name: Billboard.name, schema: BillboardSchema },
+      { name: Booking.name, schema: BookingSchema },
     ]),
   ],
-  // Registration first: its 'admins/registrations' must win over 'admins/:id'.
-  controllers: [PartnerOnboardingController, MediaPartnerController],
-  providers: [MediaPartnerService, PartnerOnboardingService],
+  // Before MediaPartnerController: 'admins/stats', 'admins/export',
+  // 'admins/reasons' and 'admins/registrations' must win over 'admins/:id'.
+  controllers: [
+    PartnerAdminController,
+    PartnerOnboardingController,
+    MediaPartnerController,
+  ],
+  providers: [
+    MediaPartnerService,
+    PartnerOnboardingService,
+    PartnerCodeService,
+    PartnerAdminService,
+  ],
   exports: [MediaPartnerService],
 })
 export class MediaPartnerModule {}

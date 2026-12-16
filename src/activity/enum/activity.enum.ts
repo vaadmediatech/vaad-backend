@@ -18,6 +18,10 @@ export enum ActivityTypeEnum {
   BILLBOARD_DELETED = 'BILLBOARD_DELETED',
   PARTNER_REGISTRATION_SUBMITTED = 'PARTNER_REGISTRATION_SUBMITTED',
   PARTNER_VERIFICATION_CHANGED = 'PARTNER_VERIFICATION_CHANGED',
+  PARTNER_DETAILS_UPDATED = 'PARTNER_DETAILS_UPDATED',
+  PARTNER_SUSPENDED = 'PARTNER_SUSPENDED',
+  PARTNER_REACTIVATED = 'PARTNER_REACTIVATED',
+  PARTNER_DELETED = 'PARTNER_DELETED',
 }
 
 export enum ActivityEntityEnum {
@@ -75,5 +79,21 @@ export const ACTIVITY_TYPES: Record<
   [ActivityTypeEnum.PARTNER_VERIFICATION_CHANGED]: {
     category: ActivityCategoryEnum.OTHER,
     title: 'Media partner registration reviewed',
+  },
+  [ActivityTypeEnum.PARTNER_DETAILS_UPDATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Media partner details updated',
+  },
+  [ActivityTypeEnum.PARTNER_SUSPENDED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Media partner suspended',
+  },
+  [ActivityTypeEnum.PARTNER_REACTIVATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Media partner reactivated',
+  },
+  [ActivityTypeEnum.PARTNER_DELETED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Media partner deleted',
   },
 };

@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   Param,
+  ParseEnumPipe,
   Patch,
   Post,
   Query,
@@ -44,13 +45,33 @@ import {
   PartnerFileDto,
   PartnerLocationsDto,
   PartnerRegistrationFilterDto,
+  ReviewDocumentDto,
   SubmitRegistrationDto,
   VerifyPartnerDto,
 } from '../dto/onboarding.dto';
+import { PartnerFileKindEnum } from '../enum/partner-onboarding.enum';
+import type { PartnerDocumentKind } from '../enum/partner-onboarding.enum';
 import {
   MAX_PARTNER_FILE_BYTES,
   PartnerOnboardingService,
 } from '../service/partner-onboarding.service';
+
+/** The documents an admin reviews (not the logo). */
+const DOCUMENT_KIND_PARAM = {
+  CAC_CERTIFICATE: PartnerFileKindEnum.CAC_CERTIFICATE,
+  VAT_CERTIFICATE: PartnerFileKindEnum.VAT_CERTIFICATE,
+  SSAA_LICENSE: PartnerFileKindEnum.SSAA_LICENSE,
+};
+
+/** What the partner can see: the admin-only examples are left out. */
+const partnerViewExamples = {
+  justSignedUp: onboardingExamples.justSignedUp,
+  inProgress: onboardingExamples.inProgress,
+  readyToSubmit: onboardingExamples.readyToSubmit,
+  submitted: onboardingExamples.submitted,
+  rejected: onboardingExamples.rejected,
+  approvedForPartner: onboardingExamples.approvedForPartner,
+};
 
 const EDIT_ERRORS = [
   'Your registration is under review and cannot be changed now',
@@ -67,9 +88,9 @@ export class PartnerOnboardingController {
   @ApiOperation({
     summary: 'My registration (prefill the steps / Registration Submitted)',
     description:
-      'Partner token. Everything saved so far, to prefill steps 1-3 and to resume after Skip. sections fills the Registration Submitted card: businessInformation and contactDetails are INCOMPLETE, COMPLETE or SUBMITTED; documentVerification is NOT_SUBMITTED, PENDING, APPROVED or REJECTED (then verificationNote says why). canSubmit enables Submit; missing lists what is still needed. File links (url) work for 1 hour.',
+      'Partner token. Everything saved so far, to prefill steps 1-3 and to resume after Skip. sections fills the Registration Submitted card: businessInformation and contactDetails are INCOMPLETE, COMPLETE or SUBMITTED; documentVerification is NOT_SUBMITTED, PENDING, APPROVED or REJECTED (then verificationNote says why). Each document in business.documents has review { status PENDING/APPROVED/REJECTED, reasonLabel, message }: after a rejection, show message under the rejected documents so the partner knows what to replace. canSubmit enables Submit; missing lists what is still needed. File links (url) work for 1 hour.',
   })
-  @ApiOkExamples('The registration', onboardingExamples)
+  @ApiOkExamples('The registration', partnerViewExamples)
   getMine(@Token() token: TokenDto) {
     return this.service.get(this.partnerId(token));
   }
@@ -121,7 +142,7 @@ export class PartnerOnboardingController {
   @ApiOperation({
     summary: 'Step 1: Tell us about your business (Continue)',
     description:
-      'Partner token. Saves what is sent; leave a field out to keep it, send null for a file to remove it. Returns the registration.',
+      'Partner token. businessName, businessType (e.g. Outdoor Media Agency), address and the file URLs. Saves what is sent; leave a field out to keep it, send null for a file to remove it. Replacing or removing a document clears its review, so the admin checks the new file. Returns the registration.',
   })
   @ApiOkExamples('The registration', { saved: onboardingExamples.inProgress })
   @ApiBadRequest(
@@ -161,7 +182,7 @@ export class PartnerOnboardingController {
   @ApiOperation({
     summary: 'Submit the registration',
     description:
-      'Partner token. Needs acceptTerms true, the agency name and address, the 3 documents, a primary contact and at least one location. Sets verificationStatus PENDING and tells the admins (Activity History). A REJECTED registration can be fixed and submitted again. Returns the registration for the Registration Submitted screen.',
+      'Partner token. Needs acceptTerms true, the agency name and address, the 3 documents, a primary contact and at least one location. Sets verificationStatus PENDING and tells the admins (Activity History). A REJECTED registration can be fixed and submitted again: rejected documents go back to PENDING for review, approved ones stay approved. Returns the registration for the Registration Submitted screen.',
   })
   @ApiOkExamples('Submitted', { submitted: onboardingExamples.submitted })
   @ApiBadRequest(
@@ -193,33 +214,71 @@ export class PartnerOnboardingController {
 
   @Get('admins/:id/registration')
   @ApiOperation({
-    summary: "A partner's registration (documents and contacts)",
+    summary: 'Review Application and the partner Details page',
     description:
-      'Admin only. Everything the partner sent, with document links that work for 1 hour, plus their name, email and account status.',
+      'Admin only. Business Information (status, Partner ID, agency name, business type, address), contacts, Billboard Locations and Business Documents, with links that work for 1 hour.\n\n- status: ACTIVE, PENDING, INCOMPLETE, DECLINED or SUSPENDED (the badge; Verified on the details page is verificationStatus APPROVED).\n- partnerCode: the Media Partner ID; null before approval, when nextPartnerCode shows the one approval will make (Generated automatically upon approval).\n- business.documents.<doc>.review: { status PENDING/APPROVED/REJECTED, reasonLabel, message }; message is the red Reason line.\n- canApprove: enables Approve & Activate Partner (every document approved). canDecline: Decline application. canReviewDocuments: the document dialog\u2019s Approve/Reject.\n- canSuspend / canReactivate: the Manage menu. boardCount and GET /media-partners/admins/{id}/boards: Associated boards.',
   })
   @ApiAdminOnly()
   @ApiParam({ name: 'id', description: 'Partner id' })
-  @ApiOkExamples('The registration', { review: onboardingExamples.adminView })
+  @ApiOkExamples('The registration', {
+    review: onboardingExamples.adminView,
+    documentsApproved: onboardingExamples.documentsApproved,
+    documentRejected: onboardingExamples.documentRejected,
+    approved: onboardingExamples.approved,
+    suspended: onboardingExamples.suspended,
+  })
   @ApiNotFound('Media partner not found')
   getRegistration(@Token() token: TokenDto, @Param('id') id: string) {
     this.requireAdmin(token);
     return this.service.getRegistration(id);
   }
 
+  @Patch('admins/:id/documents/:kind/review')
+  @ApiOperation({
+    summary: 'Approve or Reject one document (the document dialog)',
+    description:
+      'Admin only, while the registration is under review. kind: CAC_CERTIFICATE, VAT_CERTIFICATE or SSAA_LICENSE. REJECTED needs reason (GET /media-partners/admins/reasons, documentRejection); OTHER needs note. Returns the Review Application page. When the partner replaces a document its review is cleared; resubmitting sends rejected ones back for review.',
+  })
+  @ApiAdminOnly()
+  @ApiParam({ name: 'id', description: 'Partner id' })
+  @ApiParam({ name: 'kind', enum: Object.values(DOCUMENT_KIND_PARAM) })
+  @ApiOkExamples('The registration after the review', {
+    documentsApproved: onboardingExamples.documentsApproved,
+    documentRejected: onboardingExamples.documentRejected,
+  })
+  @ApiBadRequest(
+    'Documents can only be reviewed while the registration is under review',
+    'Select a reason for rejecting this document',
+    'Provide a reason for rejecting this document',
+    'The partner has not uploaded the CAC Certificate',
+  )
+  @ApiNotFound('Media partner not found')
+  reviewDocument(
+    @Token() token: TokenDto,
+    @Param('id') id: string,
+    @Param('kind', new ParseEnumPipe(DOCUMENT_KIND_PARAM))
+    kind: PartnerDocumentKind,
+    @Body() body: ReviewDocumentDto,
+  ) {
+    this.requireAdmin(token);
+    return this.service.reviewDocument(id, kind, body, token.identifier);
+  }
+
   @Patch('admins/:id/verification')
   @ApiOperation({
-    summary: 'Approve or reject a registration',
+    summary: 'Approve & Activate Partner, or Decline application',
     description:
-      'Admin only, for registrations under review (PENDING). REJECTED needs note, which is emailed to the partner; they can fix and submit again. APPROVED lets their boards be approved and listed. The partner gets an email either way.',
+      'Admin only, for registrations under review (PENDING).\n\n- APPROVED needs every document approved first (canApprove). It gives the partner a Media Partner ID (MP-VAAD-001, ...) if they have none, and lets their boards be approved and listed.\n- REJECTED: the rejected documents and their reasons are emailed to the partner, with note if given. note is needed only when no document is rejected. They can fix and submit again.\n\nThe partner gets an email either way.',
   })
   @ApiAdminOnly()
   @ApiParam({ name: 'id', description: 'Partner id' })
   @ApiOkExamples('The registration after review', {
     approved: onboardingExamples.approved,
-    rejected: onboardingExamples.rejected,
+    declined: onboardingExamples.declined,
   })
   @ApiBadRequest(
     'Only registrations under review can be approved or rejected',
+    'Approve every document first: VAT Registration Certificate',
     'Give a reason for rejecting',
   )
   @ApiNotFound('Media partner not found')

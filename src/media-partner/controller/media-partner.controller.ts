@@ -50,7 +50,7 @@ export class MediaPartnerController {
   @ApiOperation({
     summary: 'Partners for dropdowns',
     description:
-      'Every partner as { _id, email, fullName, businessName, status, verificationStatus }. Admin only. status is the account (ACTIVE once the email is verified); verificationStatus is the registration review (NOT_SUBMITTED, PENDING, APPROVED, REJECTED). Partners from before self sign-up have no verificationStatus and count as APPROVED.',
+      'Every partner as { _id, email, fullName, businessName, status, verificationStatus }. Admin only. status is the account (ACTIVE once the email is verified, SUSPENDED when an admin suspended it); verificationStatus is the registration review (NOT_SUBMITTED, PENDING, APPROVED, REJECTED). Partners from before self sign-up have no verificationStatus and count as APPROVED.',
   })
   @ApiAdminOnly()
   @ApiOk('Partners that are not deleted, by email', partnerOptionsExample)
@@ -64,7 +64,7 @@ export class MediaPartnerController {
   @ApiOperation({
     summary: "One partner's profile",
     description:
-      'For "View partner details". Admin only. verificationStatus is the registration review (missing for partners from before self sign-up: they count as APPROVED). For the documents and contacts use GET /media-partners/admins/{id}/registration.',
+      'For "View partner details". Admin only. verificationStatus is the registration review (missing for partners from before self sign-up: they count as APPROVED). Used by the Partner IDs page dialog. For the full Review Application / Details page (documents, contacts, Partner ID, status, Manage buttons) use GET /media-partners/admins/{id}/registration, and GET /media-partners/admins/{id}/boards for Associated boards.',
   })
   @ApiAdminOnly()
   @ApiParam({ name: 'id', description: 'Partner id' })

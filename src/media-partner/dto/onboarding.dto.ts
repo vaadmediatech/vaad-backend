@@ -15,6 +15,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import {
+  DocumentRejectionReasonEnum,
   PartnerFileKindEnum,
   PartnerLocationEnum,
   PartnerVerificationStatusEnum,
@@ -46,6 +47,13 @@ export class PartnerBusinessDto {
   @IsNotEmpty()
   @MaxLength(150)
   businessName?: string;
+
+  @ApiPropertyOptional({ example: 'Outdoor Media Agency' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  businessType?: string;
 
   @ApiPropertyOptional({ example: '12 Palmview Estate, Lekki, Lagos' })
   @IsOptional()
@@ -180,15 +188,56 @@ export class VerifyPartnerDto {
   @ApiPropertyOptional({
     example:
       'The CAC certificate is not readable. Please upload a clearer copy.',
-    description: 'Needed when rejecting; sent to the partner',
+    description:
+      'Rejecting: a message for the partner. Optional when at least one document is rejected (their reasons are sent); otherwise needed.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+}
+
+/** Admin: Approve or Reject one document (the document dialog). */
+export class ReviewDocumentDto {
+  @ApiProperty({
+    enum: [
+      PartnerVerificationStatusEnum.APPROVED,
+      PartnerVerificationStatusEnum.REJECTED,
+    ],
+  })
+  @IsIn([
+    PartnerVerificationStatusEnum.APPROVED,
+    PartnerVerificationStatusEnum.REJECTED,
+  ])
+  status:
+    | PartnerVerificationStatusEnum.APPROVED
+    | PartnerVerificationStatusEnum.REJECTED;
+
+  @ApiPropertyOptional({
+    enum: DocumentRejectionReasonEnum,
+    description: 'Needed when rejecting. OTHER needs note.',
   })
   @ValidateIf(
-    (o: VerifyPartnerDto) =>
+    (o: ReviewDocumentDto) =>
       o.status === PartnerVerificationStatusEnum.REJECTED,
   )
+  @IsEnum(DocumentRejectionReasonEnum, {
+    message: 'Select a reason for rejecting this document',
+  })
+  reason?: DocumentRejectionReasonEnum;
+
+  @ApiPropertyOptional({
+    example: 'The certificate number is cut off at the bottom.',
+    description: 'Needed when reason is OTHER',
+  })
+  @ValidateIf(
+    (o: ReviewDocumentDto) =>
+      o.status === PartnerVerificationStatusEnum.REJECTED &&
+      o.reason === DocumentRejectionReasonEnum.OTHER,
+  )
   @IsString()
-  @IsNotEmpty({ message: 'Give a reason for rejecting' })
-  @MaxLength(1000)
+  @IsNotEmpty({ message: 'Provide a reason for rejecting this document' })
+  @MaxLength(500)
   note?: string;
 }
 

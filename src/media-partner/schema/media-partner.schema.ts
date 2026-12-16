@@ -3,8 +3,12 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, SchemaTypes, Types } from 'mongoose';
 import { UserStatusEnum } from 'src/users/dto/user.dto';
 import {
+  DeletionReasonEnum,
+  DocumentRejectionReasonEnum,
+  DocumentReviewStatusEnum,
   PartnerLocationEnum,
   PartnerVerificationStatusEnum,
+  SuspensionReasonEnum,
 } from '../enum/partner-onboarding.enum';
 
 /** A contact person (sign-up step 2). */
@@ -40,6 +44,64 @@ export class PartnerDocuments {
 export const PartnerDocumentsSchema =
   SchemaFactory.createForClass(PartnerDocuments);
 
+/** An admin's decision on one document. */
+@Schema({ _id: false })
+export class DocumentReview {
+  @Prop({ type: String, enum: DocumentReviewStatusEnum, required: true })
+  status: DocumentReviewStatusEnum;
+
+  @Prop({ type: String, enum: DocumentRejectionReasonEnum })
+  reason?: DocumentRejectionReasonEnum;
+
+  /** Typed text (needed for OTHER). */
+  @Prop({ trim: true })
+  note?: string;
+
+  @Prop()
+  reviewedAt?: Date;
+
+  @Prop({ type: SchemaTypes.ObjectId })
+  reviewedBy?: Types.ObjectId;
+}
+export const DocumentReviewSchema =
+  SchemaFactory.createForClass(DocumentReview);
+
+/** Reviews per document; a missing one is PENDING. Cleared when replaced. */
+@Schema({ _id: false })
+export class DocumentReviews {
+  @Prop({ type: DocumentReviewSchema })
+  cacCertificate?: DocumentReview;
+
+  @Prop({ type: DocumentReviewSchema })
+  vatCertificate?: DocumentReview;
+
+  @Prop({ type: DocumentReviewSchema })
+  ssaaLicense?: DocumentReview;
+}
+export const DocumentReviewsSchema =
+  SchemaFactory.createForClass(DocumentReviews);
+
+/** Why and when an admin suspended or deleted the account. */
+@Schema({ _id: false })
+export class AccountAction {
+  @Prop({ type: String, required: true })
+  reason: SuspensionReasonEnum | DeletionReasonEnum;
+
+  @Prop({ trim: true })
+  note?: string;
+
+  @Prop({ required: true })
+  at: Date;
+
+  @Prop({ type: SchemaTypes.ObjectId })
+  by?: Types.ObjectId;
+
+  /** Suspension only: the account status to restore on reactivation. */
+  @Prop({ type: String })
+  previousStatus?: string;
+}
+export const AccountActionSchema = SchemaFactory.createForClass(AccountAction);
+
 @Schema({ timestamps: true })
 export class MediaPartner {
   @Prop({ uppercase: true, trim: true })
@@ -72,6 +134,10 @@ export class MediaPartner {
   @Prop({ transform })
   businessName: string;
 
+  /** e.g. Outdoor Media Agency. */
+  @Prop({ trim: true })
+  businessType?: string;
+
   @Prop()
   logo: string;
 
@@ -92,6 +158,9 @@ export class MediaPartner {
 
   @Prop({ type: PartnerDocumentsSchema, default: () => ({}) })
   documents?: PartnerDocuments;
+
+  @Prop({ type: DocumentReviewsSchema, default: undefined })
+  documentReviews?: DocumentReviews;
 
   @Prop({ type: PartnerContactSchema })
   primaryContact?: PartnerContact;
@@ -128,6 +197,16 @@ export class MediaPartner {
 
   @Prop()
   termsAcceptedAt?: Date;
+
+  /* ---- Admin actions ---- */
+
+  /** Set while status is SUSPENDED. */
+  @Prop({ type: AccountActionSchema })
+  suspension?: AccountAction;
+
+  /** Set with deletedAt. */
+  @Prop({ type: AccountActionSchema })
+  deletion?: AccountAction;
 
   createdAt?: Date;
   updatedAt?: Date;
