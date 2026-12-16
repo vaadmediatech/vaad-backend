@@ -1,4 +1,4 @@
-import { ApiProperty, PickType } from '@nestjs/swagger';
+import { ApiProperty, IntersectionType, PickType } from '@nestjs/swagger';
 import {
   Equals,
   IsBoolean,
@@ -126,3 +126,16 @@ export class RefreshTokenDto {
   @IsString()
   refreshToken: string;
 }
+
+/** Reset password from the email link: its token and email, plus the new password. */
+export class ResetPasswordWithTokenDto extends IntersectionType(
+  GenerateTokenDto,
+  ResetPasswordDto,
+) {}
+
+/** Admin: create another admin (fullName, email and a starting password). */
+export class CreateAdminDto extends PickType(UserSingUpDto, [
+  'fullName',
+  'email',
+  'password',
+] as const) {}

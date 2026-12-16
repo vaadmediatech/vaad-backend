@@ -68,8 +68,37 @@ export function registrationRejectedTemplate(
     'Your registration needs changes',
     `<p>Hi ${escapeHtml(name || 'there')},</p>
      <p>We could not approve your VAAD media partner registration yet:</p>
-     <p style="background:#fff5e6;padding:12px;border-radius:6px">${escapeHtml(note)}</p>
+     <p style="background:#fff5e6;padding:12px;border-radius:6px;white-space:pre-line">${escapeHtml(note)}</p>
      <p>Please update your details and submit again.</p>
      ${button(link, 'Update registration')}`,
+  );
+}
+
+export function accountSuspendedTemplate(name: string, reason: string) {
+  return layout(
+    'Your account is suspended',
+    `<p>Hi ${escapeHtml(name || 'there')},</p>
+     <p>Your VAAD media partner account has been suspended, so you cannot log in or manage your billboard listings for now.</p>
+     <p style="background:#fff5e6;padding:12px;border-radius:6px;white-space:pre-line">${escapeHtml(reason)}</p>
+     <p>Your records, bookings and transaction history are kept. Reply to this email or contact VAAD support if you think this is a mistake.</p>`,
+  );
+}
+
+export function accountReactivatedTemplate(name: string, link: string) {
+  return layout(
+    'Your account is active again',
+    `<p>Hi ${escapeHtml(name || 'there')},</p>
+     <p>Your VAAD media partner account has been reactivated. You can log in and manage your billboards again.</p>
+     ${button(link, 'Log in')}`,
+  );
+}
+
+export function customerVerifyEmailTemplate(name: string, link: string) {
+  return layout(
+    'Verify your email',
+    `<p>Hi ${escapeHtml(name || 'there')},</p>
+     <p>Welcome to VAAD. Confirm your email to start booking billboards.</p>
+     ${button(link, 'Verify email')}
+     <p>This link works for 24 hours.</p>`,
   );
 }

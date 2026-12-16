@@ -9,10 +9,11 @@ import { AdminAuthController } from './controller/auth-admin.controller';
 import { AdminModule } from 'src/admin/admin.module';
 import { NotificationModule } from 'src/notification/notification.module';
 import { UserTemplateService } from './service/user-template.service';
+import { PasswordResetService } from './service/password-reset.service';
 import { FileModule } from 'src/file/file.module';
 
 @Module({
-  providers: [UserTemplateService],
+  providers: [UserTemplateService, PasswordResetService],
   controllers: [AuthController, MediaAuthController, AdminAuthController],
   imports: [
     BullModule.registerQueue({

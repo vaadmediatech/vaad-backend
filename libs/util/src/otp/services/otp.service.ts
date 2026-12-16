@@ -45,9 +45,15 @@ export class OtpService {
     return this.otpModel.create([payload], { session });
   }
 
+  /**
+   * Checks a code. A wrong or expired code deletes the email's codes. A right
+   * one is deleted too, unless consume is false: then call consumeOtp once
+   * the action has passed its other checks.
+   */
   async verifyHashedOtp(
     { email, code, type }: Pick<Otp, 'email' | 'code' | 'type'>,
     canExpire = true,
+    { consume = true }: { consume?: boolean } = {},
   ) {
     const foundCode = await this.otpModel
       .findOne({ email, type })
@@ -90,8 +96,14 @@ export class OtpService {
       );
       throw error;
     }
-    await this.otpModel.deleteMany({ email });
+    if (consume) await this.otpModel.deleteMany({ email });
     return isValid;
+  }
+
+  /** Uses up a checked code. False if it was already used (two requests at once). */
+  async consumeOtp({ email, type }: Pick<Otp, 'email' | 'type'>) {
+    const { deletedCount } = await this.otpModel.deleteMany({ email, type });
+    return deletedCount > 0;
   }
 
   voidForProductionEnv(value: any) {

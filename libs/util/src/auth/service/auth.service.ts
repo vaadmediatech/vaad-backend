@@ -98,6 +98,12 @@ export class AuthService {
     return { accessToken, refreshToken, identifier: account.identifier };
   }
 
+  /** True when password is the account's current password. */
+  async isCurrentPassword(identifier: string, password: string) {
+    const account = await this.AuthModel.findOne({ identifier });
+    return account ? verifyHash(account.password, password) : false;
+  }
+
   async changePassword(identifier: string, newPassword: string) {
     const [hashPass, account] = await Promise.all([
       hash(newPassword),

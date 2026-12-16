@@ -25,29 +25,29 @@ import {
   LoginDto,
   MediaPartnerSingUpDto,
   RefreshTokenDto,
-  ResetPasswordDto,
+  ResetPasswordWithTokenDto,
 } from '../dto/user-auth.dto';
 import {
   AuthService,
   base64Encode,
   randomDigits,
-  Token,
 } from '../../../libs/util/src';
-import type { TokenDto } from '../../../libs/util/src/auth/dto/token.dto';
 import { OtpService } from '../../../libs/util/src/otp/services/otp.service';
 import { OtpTypeEnum } from '@app/util/otp/dto/otp.dto';
 import { UserStatusEnum } from 'src/users/dto/user.dto';
 import { RolesEnum } from '@app/util/auth/enum/roles.enum';
 import { EnvTypeEnum } from '@app/util/env/env.enum';
+import {
+  INVALID_RESET_LINK,
+  PASSWORD_RULES,
+  PasswordResetService,
+  REUSED_PASSWORD,
+} from '../service/password-reset.service';
 import { MediaPartnerService } from 'src/media-partner/service/media-partner.service';
 import { PartnerVerificationStatusEnum } from 'src/media-partner/enum/partner-onboarding.enum';
-import {
-  resetPasswordTemplate,
-  verifyEmailTemplate,
-} from 'src/notification/templates/account-emails';
+import { verifyEmailTemplate } from 'src/notification/templates/account-emails';
 import { addCookieResponse } from '../helper/add-cookies.helper';
 import {
-  ApiAuth,
   ApiBadRequest,
   ApiConflict,
   ApiCreatedExamples,
@@ -62,9 +62,20 @@ import {
 } from 'src/media-partner/docs/onboarding.examples';
 
 const role = RolesEnum.MEDIA_PARTNER;
-/** Verify links work for 24 hours; reset links for 30 minutes. */
+/** 403 for accounts that may not log in (after the password is right). */
+function blockInactive(status: UserStatusEnum) {
+  if (status === UserStatusEnum.SUSPENDED) {
+    throw new ForbiddenException(
+      'This account has been suspended. Contact VAAD support',
+    );
+  }
+  if (status !== UserStatusEnum.ACTIVE) {
+    throw new ForbiddenException('This account has been deactivated');
+  }
+}
+
+/** Verify links work for 24 hours. */
 const VERIFY_MINUTES = 24 * 60;
-const RESET_MINUTES = 30;
 
 /**
  * Media partner accounts: Get Started (sign-up), the email link, login,
@@ -84,6 +95,7 @@ export class MediaAuthController {
     private readonly otpService: OtpService,
     configService: ConfigService,
     @InjectQueue('EMAIL_QUEUE') private readonly emailQueue: Queue,
+    private readonly passwordReset: PasswordResetService,
   ) {
     this.FRONTEND_MEDIA_PARTNER_BASEURL = configService.getOrThrow(
       'FRONTEND_MEDIA_PARTNER_BASEURL',
@@ -184,7 +196,7 @@ export class MediaAuthController {
   @ApiOperation({
     summary: 'Log in',
     description:
-      'Returns { status, data: { profile, tokens } } and sets the accessToken and refreshToken cookies. 401 for a wrong email or password; 403 when the email is not verified yet (offer Resend link) or the account is deactivated.',
+      'Returns { status, data: { profile, tokens } } and sets the accessToken and refreshToken cookies. 401 for a wrong email or password; 403 when the email is not verified yet (offer Resend link), or the account is suspended ("This account has been suspended. Contact VAAD support") or deactivated.',
   })
   @ApiUnauthorizedResponse({
     description: 'Email or password is not valid',
@@ -236,9 +248,7 @@ export class MediaAuthController {
         'Verify your email before logging in. Check your inbox or ask for a new link',
       );
     }
-    if (partner.status !== UserStatusEnum.ACTIVE) {
-      throw new ForbiddenException('This account has been deactivated');
-    }
+    blockInactive(partner.status);
     addCookieResponse(response, tokens, { profile: partner });
   }
 
@@ -247,36 +257,29 @@ export class MediaAuthController {
   @ApiOperation({
     summary: 'Forgot password',
     description:
-      'Emails a reset link (valid 30 minutes) to {FRONTEND_MEDIA_PARTNER_BASEURL}/auth/reset-password?data=<base64 {token, email}>. That page calls POST /auth/media-partners/generate-tokens (logs in), then POST /auth/media-partners/reset-password with the new password. Always answers { success: true }. Outside production the response also has token and link, for testing.',
+      'Emails a reset link (valid 30 minutes) to {FRONTEND_MEDIA_PARTNER_BASEURL}/auth/reset-password?data=<base64 {token, email}>. The reset page decodes data and sends token, email and the new password to POST /auth/media-partners/reset-password (no login). Always answers { success: true }, so it does not reveal which emails have accounts. Asking again makes the older link stop working. Outside production the response also has token and link, for testing.',
   })
   @ApiOkExamples('Always success', partnerEmailSentExamples)
   async forgetPassword(@Body() { email }: ForgetPasswordDto) {
     const partner = await this.mediaPartnerService
       .findOne({ email })
       .catch(() => null);
-    if (!partner || partner.deletedAt) return { success: true };
-
-    const token = randomDigits(10);
-    await this.otpService.hashAndSaveOtp(
-      { email: partner.email, code: token, type: OtpTypeEnum.FORGET_PASSWORD },
-      RESET_MINUTES,
+    return this.passwordReset.sendLink(
+      partner && !partner.deletedAt
+        ? { email: partner.email, name: partner.fullName }
+        : null,
+      {
+        baseUrl: this.FRONTEND_MEDIA_PARTNER_BASEURL,
+        subject: 'Reset your VAAD password',
+      },
     );
-    const link = `${this.FRONTEND_MEDIA_PARTNER_BASEURL}/auth/reset-password?data=${base64Encode(
-      JSON.stringify({ token, email: partner.email }),
-    )}`;
-    await this.sendEmail(
-      partner.email,
-      'Reset your VAAD password',
-      resetPasswordTemplate(partner.fullName, link),
-    );
-    return { success: true, ...(this.showCodes ? { token, link } : {}) };
   }
 
   @Post('/generate-tokens')
   @ApiOperation({
-    summary: 'Use an email link (verify email or reset password)',
+    summary: 'Verify email (from the verify link)',
     description:
-      'Send the token and email from the link. Verifies the email (the account becomes ACTIVE) and logs the partner in, like login. One use only. 401 if the link is wrong, used or expired.',
+      'Send the token and email from the verify link. Verifies the email (the account becomes ACTIVE) and logs the partner in, like login. One use only. 401 if the link is wrong, used or expired. Reset links go to POST /auth/media-partners/reset-password instead.',
   })
   @ApiUnauthorizedResponse({
     description: 'This link is not valid or has expired. Ask for a new one',
@@ -309,7 +312,11 @@ export class MediaAuthController {
   ) {
     try {
       const address = email.trim().toLowerCase();
-      await this.verifyCode(address, token);
+      await this.otpService.verifyHashedOtp({
+        email: address,
+        code: token,
+        type: OtpTypeEnum.SIGN_UP,
+      });
       const partner = await this.mediaPartnerService.findOne({
         email: address,
       });
@@ -318,9 +325,7 @@ export class MediaAuthController {
         partner.status = UserStatusEnum.ACTIVE;
         await partner.save();
       }
-      if (partner.status !== UserStatusEnum.ACTIVE) {
-        throw new ForbiddenException('This account has been deactivated');
-      }
+      blockInactive(partner.status);
       const tokens = await this.authService.generateTokens(
         partner._id.toString(),
         { email: partner.email, role },
@@ -365,9 +370,13 @@ export class MediaAuthController {
 
       const user =
         await this.mediaPartnerService.MediaPartnerModel.findById(identifier);
+      // Suspended or deleted partners cannot keep a session going.
+      if (!user || user.deletedAt) throw new NotFoundException();
+      blockInactive(user.status);
 
       addCookieResponse(response, tokens, { profile: user });
     } catch (error) {
+      if (error instanceof ForbiddenException) throw error;
       this.logger.error(error);
       throw new UnauthorizedException('Invalid token');
     }
@@ -375,44 +384,29 @@ export class MediaAuthController {
 
   @Post('/reset-password')
   @HttpCode(200)
-  @ApiAuth()
   @ApiOperation({
-    summary: 'Set a new password',
-    description:
-      'Partner token (from generate-tokens after the reset link, or while logged in).',
+    summary: 'Reset password (from the email link)',
+    description: `No login needed. The reset link is {FRONTEND_MEDIA_PARTNER_BASEURL}/auth/reset-password?data=<base64 JSON>; decode data to get { token, email } and send them with the new password (Confirm Password is checked on the page). The link works once, for 30 minutes. The new password must differ from the current one (400, and the link keeps working so they can try another). On success the partner is logged out everywhere and logs in with the new password. ${PASSWORD_RULES}`,
   })
-  @ApiBadRequest('password is not strong enough')
   @ApiOk('Password changed; log in with the new one', { success: true })
-  async resetPassword(
-    @Body() { password }: ResetPasswordDto,
-    @Token() token: TokenDto,
-  ) {
-    if (token?.data?.role !== role) {
-      throw new ForbiddenException('Media partner access required');
-    }
-    const partner = await this.mediaPartnerService.findOne({
-      id: token.identifier,
+  @ApiBadRequest(REUSED_PASSWORD, 'password is not strong enough')
+  @ApiUnauthorizedResponse({
+    description: INVALID_RESET_LINK,
+    schema: {
+      example: {
+        statusCode: 401,
+        message: INVALID_RESET_LINK,
+        error: 'Unauthorized',
+      },
+    },
+  })
+  resetPassword(@Body() dto: ResetPasswordWithTokenDto) {
+    return this.passwordReset.reset(dto, async (address) => {
+      const partner = await this.mediaPartnerService
+        .findOne({ email: address })
+        .catch(() => null);
+      return partner && !partner.deletedAt ? partner._id.toString() : null;
     });
-    await this.authService.changePassword(partner._id.toString(), password);
-    return { success: true };
-  }
-
-  /** A sign-up code first, else a reset code (both come by email). */
-  private async verifyCode(email: string, code: string) {
-    try {
-      await this.otpService.verifyHashedOtp({
-        email,
-        code,
-        type: OtpTypeEnum.SIGN_UP,
-      });
-    } catch (error) {
-      if (!(error instanceof NotFoundException)) throw error;
-      await this.otpService.verifyHashedOtp({
-        email,
-        code,
-        type: OtpTypeEnum.FORGET_PASSWORD,
-      });
-    }
   }
 
   private verifyLink(email: string, token: string) {

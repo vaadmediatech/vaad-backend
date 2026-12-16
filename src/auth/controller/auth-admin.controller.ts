@@ -1,10 +1,16 @@
 import { ConfigService } from '@nestjs/config';
-import { ApiTags } from '@nestjs/swagger';
 import {
-  BadRequestException,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiOperation,
+  ApiTags,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
+import {
   ForbiddenException,
   Body,
   Controller,
+  HttpCode,
   Logger,
   Post,
   Res,
@@ -12,11 +18,24 @@ import {
 } from '@nestjs/common';
 import {
   ForgetPasswordDto,
+  CreateAdminDto,
   GenerateTokenDto,
   LoginDto,
   RefreshTokenDto,
-  ResetPasswordDto,
+  ResetPasswordWithTokenDto,
 } from '../dto/user-auth.dto';
+import {
+  INVALID_RESET_LINK,
+  PASSWORD_RULES,
+  PasswordResetService,
+  REUSED_PASSWORD,
+} from '../service/password-reset.service';
+import {
+  ApiBadRequest,
+  ApiConflict,
+  ApiOk,
+  ApiOkExamples,
+} from '@app/util/swagger/api-docs.decorators';
 import {
   AuthService,
   base64Encode,
@@ -35,6 +54,24 @@ import { ApiAuth } from '@app/util/swagger/api-docs.decorators';
 
 const role = RolesEnum.ADMIN;
 
+/** login and refresh-tokens answer like this. */
+const adminSessionExample = {
+  status: 'SUCCESS',
+  data: {
+    profile: {
+      _id: '6b0d5cf101f96dedc4985bee',
+      fullName: 'Ops Admin',
+      email: 'ops@vaad.example',
+      status: 'ACTIVE',
+      deletedAt: null,
+    },
+    tokens: {
+      accessToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example.access',
+      refreshToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.example.refresh',
+    },
+  },
+};
+
 @ApiTags('Admin Auth')
 @Controller('auth/admins')
 export class AdminAuthController {
@@ -46,6 +83,7 @@ export class AdminAuthController {
     private readonly adminService: AdminService,
     private readonly otpService: OtpService,
     private readonly configService: ConfigService,
+    private readonly passwordReset: PasswordResetService,
   ) {
     this.FRONTEND_ADMIN_BASEURL = configService.getOrThrow(
       'FRONTEND_ADMIN_BASEURL',
@@ -54,8 +92,39 @@ export class AdminAuthController {
 
   @Post('create')
   @ApiAuth()
+  @ApiOperation({
+    summary: 'Create an admin',
+    description:
+      'Admin token only. Creates the admin with a starting password and returns a verify link to {FRONTEND_ADMIN_BASEURL}/auth/verify-email?data=<base64 {token, email}>. No email is sent yet: pass the link to the new admin. Their verify page sends the token and email to POST /auth/admins/generate-tokens (verifies and logs them in). Until then their login answers 403. 409 if the email is already used.',
+  })
+  @ApiCreatedResponse({
+    description:
+      'The new admin (status AWAITING_EMAIL_VERIFICATION) and their verify link',
+    schema: {
+      example: {
+        profile: {
+          ...adminSessionExample.data.profile,
+          status: 'AWAITING_EMAIL_VERIFICATION',
+        },
+        token: '7K2M4Q1ZXB',
+        link: 'https://admin.vaad.example/auth/verify-email?data=eyJ0b2tlbiI6IjdLMk00UTFaWEIiLCJlbWFpbCI6Im9wc0B2YWFkLmV4YW1wbGUifQ==',
+      },
+    },
+  })
+  @ApiForbiddenResponse({
+    description: 'Admin access required',
+    schema: {
+      example: {
+        statusCode: 403,
+        message: 'Admin access required',
+        error: 'Forbidden',
+      },
+    },
+  })
+  @ApiBadRequest('email must be an email', 'password is not strong enough')
+  @ApiConflict('An account with this email already exists')
   async userSignUp(
-    @Body() { password, ...signUpData }: any,
+    @Body() { password, ...signUpData }: CreateAdminDto,
     @Token() token: TokenDto,
   ) {
     // Only an admin may create another admin.
@@ -89,57 +158,118 @@ export class AdminAuthController {
   }
 
   @Post('login')
+  @ApiOperation({
+    summary: 'Log in',
+    description:
+      'Returns { status, data: { profile, tokens } } and sets the accessToken and refreshToken cookies. 401 for a wrong email or password, or a deleted admin. 403 when the admin has not verified their email yet, or the account is deactivated. Both 403s come only after the right password, so they do not reveal which emails are admins.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Email or password is not valid',
+    schema: {
+      example: {
+        statusCode: 401,
+        message: 'Email or password is not valid',
+        error: 'Unauthorized',
+      },
+    },
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Verify your email before logging in' +
+      ', or This account has been deactivated',
+    schema: {
+      example: {
+        statusCode: 403,
+        message: 'This account has been deactivated',
+        error: 'Forbidden',
+      },
+    },
+  })
+  @ApiCreatedResponse({
+    description:
+      'Logged in. Use data.tokens.accessToken as the Bearer token (the cookies are set too).',
+    schema: { example: adminSessionExample },
+  })
+  @ApiBadRequest('email must be an email')
   async login(
     @Res() response: Response,
     @Body() { password, email }: LoginDto,
   ) {
+    let user: Awaited<ReturnType<AdminService['findOne']>>;
+    let tokens: { accessToken: string; refreshToken: string };
     try {
-      const user = await this.adminService.findOne({ email });
-      const tokens = await this.authService.login(
-        user._id.toString(),
-        password,
-        {
-          email,
-          role,
-        },
-      );
-
-      if (user.status !== UserStatusEnum.ACTIVE) {
-        throw new BadRequestException('Admin is not active');
-      }
-
-      addCookieResponse(response, tokens, { profile: user });
+      user = await this.adminService.findOne({ email });
+      if (user.deletedAt) throw new UnauthorizedException();
+      tokens = await this.authService.login(user._id.toString(), password, {
+        email: user.email,
+        role,
+      });
     } catch (error) {
       this.logger.warn(error);
       throw new UnauthorizedException('Email or password is not valid');
     }
+
+    // Only after the password is right, so this does not reveal admins.
+    if (user.status === UserStatusEnum.AWAITING_EMAIL_VERIFICATION) {
+      throw new ForbiddenException('Verify your email before logging in');
+    }
+    if (user.status !== UserStatusEnum.ACTIVE) {
+      throw new ForbiddenException('This account has been deactivated');
+    }
+    addCookieResponse(response, tokens, { profile: user });
   }
 
   @Post('/forget-password')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Forgot password',
+    description:
+      'Emails a reset link (valid 30 minutes) to {FRONTEND_ADMIN_BASEURL}/auth/reset-password?data=<base64 {token, email}>. The reset page decodes data and sends token, email and the new password to POST /auth/admins/reset-password. Always answers { success: true }, so it does not reveal which emails are admins. Asking again makes the older link stop working. Outside production the response also has token and link, for testing.',
+  })
+  @ApiOkExamples('Always success', {
+    sent: { summary: 'In production', value: { success: true } },
+    testing: {
+      summary: 'Outside production (for testing)',
+      value: {
+        success: true,
+        token: '7K2M4Q1ZXB',
+        link: 'https://admin.vaad.example/auth/reset-password?data=eyJ0b2tlbiI6IjdLMk00UTFaWEIiLCJlbWFpbCI6Im9wc0B2YWFkLmV4YW1wbGUifQ==',
+      },
+    },
+  })
+  @ApiBadRequest('email must be an email')
   async forgetPassword(@Body() { email }: ForgetPasswordDto) {
-    try {
-      const user = await this.adminService.findOne({ email });
-      const token = randomDigits(10);
-
-      await this.otpService.hashAndSaveOtp({
-        email: user.email,
-        code: token,
-        type: OtpTypeEnum.SIGN_UP,
-      });
-
-      //TODO send email to user
-
-      // const emailData = { token, email };
-      // const frontend = '';
-
-      return { success: true };
-    } catch (error) {
-      this.logger.error(error.message);
-      return;
-    }
+    const admin = await this.adminService.findOne({ email }).catch(() => null);
+    return this.passwordReset.sendLink(
+      admin ? { email: admin.email, name: admin.fullName } : null,
+      {
+        baseUrl: this.FRONTEND_ADMIN_BASEURL,
+        subject: 'Reset your VAAD admin password',
+      },
+    );
   }
 
   @Post('/generate-tokens')
+  @ApiOperation({
+    summary: 'Verify email (from the verify link)',
+    description:
+      'Send the token and email from the verify link that POST /auth/admins/create returned. Verifies the email (status ACTIVE) and logs the admin in, like login. One use only. Reset links go to POST /auth/admins/reset-password instead.',
+  })
+  @ApiCreatedResponse({
+    description:
+      'Verified and logged in. Use data.tokens.accessToken as the Bearer token.',
+    schema: { example: adminSessionExample },
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Invalid token',
+    schema: {
+      example: {
+        statusCode: 401,
+        message: 'Invalid token',
+        error: 'Unauthorized',
+      },
+    },
+  })
   async generateTokens(
     @Res() response: Response,
     @Body() { token, email }: GenerateTokenDto,
@@ -168,6 +298,35 @@ export class AdminAuthController {
   }
 
   @Post('/refresh-tokens')
+  @ApiOperation({
+    summary: 'New tokens from a refresh token',
+    description:
+      'Send the refreshToken from login. Returns { status, data: { profile, tokens } } with a new pair and resets the cookies. 401 if the refresh token is wrong or expired, or the admin was deleted: send them to login. 403 if the admin account is not active.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Invalid token',
+    schema: {
+      example: {
+        statusCode: 401,
+        message: 'Invalid token',
+        error: 'Unauthorized',
+      },
+    },
+  })
+  @ApiForbiddenResponse({
+    description: 'This account has been deactivated',
+    schema: {
+      example: {
+        statusCode: 403,
+        message: 'This account has been deactivated',
+        error: 'Forbidden',
+      },
+    },
+  })
+  @ApiCreatedResponse({
+    description: 'New tokens',
+    schema: { example: adminSessionExample },
+  })
   async refreshTokens(
     @Res() response: Response,
     @Body() { refreshToken }: RefreshTokenDto,
@@ -177,28 +336,45 @@ export class AdminAuthController {
         await this.authService.refreshToken(refreshToken);
 
       const user = await this.adminService.AdminModel.findById(identifier);
+      // Deleted or inactive admins cannot keep a session going.
+      if (!user || user.deletedAt) throw new UnauthorizedException();
+      if (user.status !== UserStatusEnum.ACTIVE) {
+        throw new ForbiddenException('This account has been deactivated');
+      }
       addCookieResponse(response, tokens, { profile: user });
     } catch (error) {
-      this.logger.error(error.message);
+      if (error instanceof ForbiddenException) throw error;
+      this.logger.error((error as Error).message);
       throw new UnauthorizedException('Invalid token');
     }
   }
 
   @Post('/reset-password')
-  @ApiAuth()
-  async resetPassword(
-    @Body() { password }: ResetPasswordDto,
-    @Token() { identifier }: TokenDto,
-  ) {
-    try {
-      const user = await this.adminService.findOne({ id: identifier });
-
-      await this.authService.changePassword(user._id.toString(), password);
-
-      return { success: true };
-    } catch (error) {
-      this.logger.error(error.message);
-      return;
-    }
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Reset password (from the email link)',
+    description:
+      'No login needed. The reset link is {FRONTEND_ADMIN_BASEURL}/auth/reset-password?data=<base64 JSON>; decode data to get { token, email } and send them with the new password. The link works once, for 30 minutes. On success the admin is logged out everywhere and logs in with the new password. The new password must differ from the current one (400, and the link keeps working so they can try another). ' +
+      PASSWORD_RULES,
+  })
+  @ApiOk('Password changed; log in with the new one', { success: true })
+  @ApiBadRequest(REUSED_PASSWORD, 'password is not strong enough')
+  @ApiUnauthorizedResponse({
+    description: INVALID_RESET_LINK,
+    schema: {
+      example: {
+        statusCode: 401,
+        message: INVALID_RESET_LINK,
+        error: 'Unauthorized',
+      },
+    },
+  })
+  resetPassword(@Body() dto: ResetPasswordWithTokenDto) {
+    return this.passwordReset.reset(dto, async (address) => {
+      const admin = await this.adminService
+        .findOne({ email: address })
+        .catch(() => null);
+      return admin ? admin._id.toString() : null;
+    });
   }
 }
