@@ -162,13 +162,23 @@ export class AdminBillboardController {
 
   @Post('/partners')
   @ApiOperation({
-    summary: 'Create a board for a partner (legacy)',
+    summary: 'Add a board for a partner (same as POST /billboards/admins)',
     description:
-      'No admin check and no validation. Prefer POST /billboards/admins.',
+      'Admin only. Same body and rules as POST /billboards/admins, which new code should use. The board is Approved.',
   })
+  @ApiAdminOnly()
   @ApiCreated('The saved board document', storedBoardExample)
-  partnerCreateBillboard(@Body() payload: Billboard) {
-    return this.billboardService.createBillboard(payload);
+  @ApiBadRequest('Product Name must belong to the selected Media Type.')
+  @ApiNotFound('Media partner ID not found')
+  partnerCreateBillboard(
+    @Token() token: TokenDto,
+    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    payload: CreateAdminBillboardDto,
+  ) {
+    if (token?.data?.role !== RolesEnum.ADMIN) {
+      throw new ForbiddenException('Admin access required');
+    }
+    return this.billboardService.createAdminBillboard(payload);
   }
 
   @Get()

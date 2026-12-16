@@ -10,6 +10,7 @@ import { BillboardService } from '../service/billboard.service';
 import { LikeBillboardDto } from '../dto/update-billboard.dto';
 import { FavoriteBillboardService } from '../service/favorite-billboard.service';
 import { Token } from '@app/util';
+import { RolesEnum } from '@app/util/auth/enum/roles.enum';
 import type { TokenDto } from '@app/util/auth/dto/token.dto';
 import { BillboardMediaTypeEnum } from '../enum/billboard.enum';
 import {
@@ -131,8 +132,13 @@ export class BillboardController {
     presentedBoardExample,
   )
   @ApiNotFound('Billboard not found')
-  oneBillboard(@Param('id') id: string) {
-    return this.billboardService.getOneBillboardWithPricing(id);
+  async oneBillboard(@Param('id') id: string, @Token() token: TokenDto) {
+    const board = await this.billboardService.getOneBillboardWithPricing(id);
+    // A customer opening a board they watch counts as a view.
+    if (token?.data?.role === RolesEnum.USER) {
+      await this.billboardService.recordWatchView(token.identifier, id);
+    }
+    return board;
   }
 
   @Post('favorite')

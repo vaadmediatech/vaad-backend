@@ -177,3 +177,42 @@ export const analyticsExample = {
 
 /** A board document as the legacy partner routes return it. */
 export const storedBoardExample = storedBoard;
+
+/** Request bodies for the partner board routes. */
+export const partnerBoardCreateBody = {
+  partnerId: 'MP-VAAD-001',
+  availability: 'NOW',
+  mediaType: 'Static Billboard',
+  productType: '48 Sheet',
+  price: 250000,
+  locationAddress: 'Allen Avenue, Ikeja',
+  landmark: 'National Theatre, Lagos',
+  illumination: 'Yes',
+  format: 'Billboard and Lamppost Advertising',
+  city: 'Ikeja',
+  state: 'Lagos',
+  width: 20,
+  height: 10,
+  photos: [
+    'https://vaad-dev-uploads.s3.eu-north-1.amazonaws.com/image/png/board.png',
+  ],
+  description: 'Faces outbound traffic at the junction',
+};
+
+export const partnerBoardLaterBody = {
+  ...partnerBoardCreateBody,
+  availability: 'LATER',
+  availableDate: '2027-01-15T00:00:00+01:00',
+};
+
+/** A partner's board as saved: always Pending until an admin approves it. */
+export const pendingBoardExample = {
+  ...storedBoard,
+  partnerId: 'MP-VAAD-001',
+  productType: '48 Sheet',
+  landmark: 'National Theatre, Lagos',
+  width: 20,
+  height: 10,
+  approvalStatus: 'Pending',
+  description: 'Faces outbound traffic at the junction',
+};

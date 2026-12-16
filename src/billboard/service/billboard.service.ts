@@ -6,7 +6,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { HydratedDocument, isValidObjectId, Model } from 'mongoose';
+import { HydratedDocument, isValidObjectId, Model, Types } from 'mongoose';
+import { BoardWatch } from 'src/watch-board/schema/board-watch.schema';
 import { FileService } from 'src/file/service/file.service';
 import { paginateResult } from '@app/util';
 import { PaginationDto } from '@app/util/pagination/dto/paginate.dto';
@@ -17,7 +18,10 @@ import {
   CreateAdminBillboardDto,
   SearchBillboardFilter,
 } from '../dto/billboard.dto';
-import { UpdateAdminBillboardDto } from '../dto/update-billboard.dto';
+import {
+  UpdateAdminBillboardDto,
+  UpdatePartnerBillboardDto,
+} from '../dto/update-billboard.dto';
 import { ActivityService } from 'src/activity/service/activity.service';
 import {
   ActivityEntityEnum,
@@ -55,6 +59,8 @@ export class BillboardService {
     private readonly CartModel: Model<Cart>,
     @InjectModel(FavoriteBillboard.name)
     private readonly FavoriteModel: Model<FavoriteBillboard>,
+    @InjectModel(BoardWatch.name)
+    private readonly boardWatchModel: Model<BoardWatch>,
     private readonly favoriteBillboardService: FavoriteBillboardService,
     private readonly mediaPartnerIdService: MediaPartnerIdService,
     private readonly discountService: DiscountService,
@@ -92,16 +98,6 @@ export class BillboardService {
       visibility: Object.values(BillBoardVisibilityEnum),
       illumination: Object.values(BillBoardIlluminationEnum),
     };
-  }
-
-  async createBillboard(payload: Billboard) {
-    const board = await this.BillBoardModel.create(payload);
-    await this.recordBoardActivity(
-      ActivityTypeEnum.BILLBOARD_ADDED,
-      board,
-      getBoardStatus(board.availableDate),
-    );
-    return board;
   }
 
   createAdminBillboard(dto: CreateAdminBillboardDto) {
@@ -186,30 +182,6 @@ export class BillboardService {
       getBoardStatus(board.availableDate),
     );
     return board;
-  }
-
-  async updateBillboard(id: string, payload: Partial<Billboard>) {
-    if (!isValidObjectId(id)) {
-      throw new NotFoundException('Billboard not found');
-    }
-
-    // Changing either half of the location must leave a valid pair, so
-    // check the new value against the board's current other half.
-    if (payload.state !== undefined || payload.city !== undefined) {
-      const current = await this.BillBoardModel.findById(id)
-        .select('state city')
-        .orFail(new NotFoundException('Billboard not found'));
-
-      const state = (payload.state ?? current.state ?? '').trim();
-      const city = (payload.city ?? current.city ?? '').trim();
-      assertCityInState(state, city);
-
-      payload = { ...payload, state, city };
-    }
-
-    return this.BillBoardModel.findByIdAndUpdate(id, payload, {
-      returnDocument: 'after',
-    }).orFail(new NotFoundException('Billboard not found'));
   }
 
   /**
@@ -328,6 +300,88 @@ export class BillboardService {
   }
 
   /**
+   * A media partner editing their own board. The board must use a code
+   * assigned to them, a new partnerId must be theirs too, and any change
+   * sends the board back to Pending for an admin to review again.
+   */
+  async updatePartnerBillboard(
+    id: string,
+    dto: UpdatePartnerBillboardDto,
+    partnerAccountId: string,
+  ) {
+    const board = await this.getOwnedBoard(id, partnerAccountId);
+
+    if (dto.partnerId !== undefined) {
+      const partnerCode = await this.mediaPartnerIdService.findByCode(
+        dto.partnerId,
+      );
+      if (partnerCode.mediaPartnerId?.toString() !== partnerAccountId) {
+        throw new ForbiddenException(
+          'This media partner ID is not assigned to your account.',
+        );
+      }
+    }
+
+    if (Object.values(dto).every((value) => value === undefined)) {
+      return board;
+    }
+
+    return this.updateAdminBillboard(id, {
+      ...dto,
+      approvalStatus: BillBoardApprovalEnum.PENDING,
+    });
+  }
+
+  /**
+   * Watch Board: a customer opening a board they watch counts as a view
+   * (Last Viewed and High Purchase Intent on the admin Watch Board pages).
+   */
+  async recordWatchView(userId: string, billboardId: string) {
+    if (!isValidObjectId(userId) || !isValidObjectId(billboardId)) return;
+    await this.boardWatchModel
+      .updateOne(
+        {
+          user: new Types.ObjectId(userId),
+          billboard: new Types.ObjectId(billboardId),
+          removedAt: null,
+        },
+        { $set: { lastViewedAt: new Date() }, $inc: { viewCount: 1 } },
+      )
+      .exec()
+      .catch(() => undefined);
+  }
+
+  /** The codes assigned to a partner account. */
+  partnerCodes(partnerAccountId: string) {
+    return this.mediaPartnerIdService.codesOf(partnerAccountId);
+  }
+
+  /** One of the partner's own boards, as GET /billboards/{id} shows it. */
+  async getPartnerBillboardWithPricing(id: string, partnerAccountId: string) {
+    const board = await this.getOwnedBoard(id, partnerAccountId);
+    const [shown] = await this.presentBoards([board]);
+    return shown;
+  }
+
+  /** A media partner deleting their own board; same rules as an admin. */
+  async deletePartnerBillboard(id: string, partnerAccountId: string) {
+    await this.getOwnedBoard(id, partnerAccountId);
+    return this.deleteBillboard(id);
+  }
+
+  /** 404 if the board is missing, 403 if its code is not the partner's. */
+  private async getOwnedBoard(id: string, partnerAccountId: string) {
+    const board = await this.getOneBillboard(id);
+    const codes = await this.mediaPartnerIdService.codesOf(partnerAccountId);
+    if (!board.partnerId || !codes.includes(board.partnerId)) {
+      throw new ForbiddenException(
+        'This board does not belong to your account.',
+      );
+    }
+    return board;
+  }
+
+  /**
    * Permanently deletes a board, its uploaded files, and the cart and
    * favourite entries that point at it. Refused while the board has a
    * pending or confirmed booking that hasn't ended, so a live or upcoming
@@ -368,6 +422,7 @@ export class BillboardService {
 
     await Promise.all([
       this.CartModel.deleteMany({ billboard: boardId }),
+      this.boardWatchModel.deleteMany({ billboard: board._id }),
       this.FavoriteModel.updateMany(
         { favorites: boardId },
         { $pull: { favorites: boardId } },
@@ -464,7 +519,7 @@ export class BillboardService {
     query: SearchBillboardFilter,
     pg: PaginationDto = { page: 1, limit: 10 },
     userId?: string,
-    options: { approvedOnly?: boolean } = {},
+    options: { approvedOnly?: boolean; partnerCodes?: string[] } = {},
   ) {
     const filter: Record<string, unknown> = {};
 
@@ -514,6 +569,14 @@ export class BillboardService {
 
     if (query.partnerId !== undefined) {
       filter.partnerId = query.partnerId;
+    }
+
+    // A media partner's search: only boards under their own codes.
+    if (options.partnerCodes) {
+      filter.partnerId =
+        query.partnerId !== undefined
+          ? query.partnerId
+          : { $in: options.partnerCodes };
     }
 
     if (query.locationAddress !== undefined) {

@@ -2,23 +2,40 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Patch,
   Post,
   Query,
+  ValidationPipe,
 } from '@nestjs/common';
-import { ApiOperation, ApiTags, ApiParam } from '@nestjs/swagger';
-import { PaginationFilter, SearchBillboardFilter } from '../dto/billboard.dto';
+import {
+  ApiBody,
+  ApiForbiddenResponse,
+  ApiOperation,
+  ApiTags,
+  ApiParam,
+} from '@nestjs/swagger';
+import {
+  CreateAdminBillboardDto,
+  PaginationFilter,
+  SearchBillboardFilter,
+} from '../dto/billboard.dto';
 import { BillboardService } from '../service/billboard.service';
-import { UpdateBillboardDTO } from '../dto/update-billboard.dto';
+import {
+  UpdateAdminBillboardDto,
+  UpdatePartnerBillboardDto,
+} from '../dto/update-billboard.dto';
 import { FavoriteBillboardService } from './../service/favorite-billboard.service';
 import { Token } from '@app/util';
 import type { TokenDto } from '@app/util/auth/dto/token.dto';
-import { Billboard } from '../schema/billboard.schema';
+import { RolesEnum } from '@app/util/auth/enum/roles.enum';
 import {
   ApiAuth,
+  ApiAdminOnly,
   ApiOk,
+  ApiOkExamples,
   ApiCreated,
   ApiBadRequest,
   ApiNotFound,
@@ -27,9 +44,40 @@ import {
 import {
   boardSearchPageExample,
   deletedBoardExample,
+  partnerBoardCreateBody,
+  partnerBoardLaterBody,
+  pendingBoardExample,
   presentedBoardExample,
   storedBoardExample,
 } from '../docs/billboard.examples';
+
+const strict = { whitelist: true, forbidNonWhitelisted: true, transform: true };
+const strictBody = new ValidationPipe(strict);
+
+/** The create rules shared with POST /billboards/admins. */
+const CREATE_ERRORS = [
+  'property approvalStatus should not exist (any field not in the body schema)',
+  'Product Name must belong to the selected Media Type.',
+  'availableDate is required for LATER',
+  'Select a valid future availability date.',
+  'Unknown state "Lagoss". Use a state from /billboards/assets.',
+  'City "Ikeja" does not belong to Abuja. When changing the state, send a city from that state too.',
+  'landmark must be one of the landmarks from /billboards/assets',
+];
+
+const FORM_HELP =
+  'Dropdown values (mediaType with its productTypes, landmarks, states with their cities, illumination, format) come from GET /billboards/assets. Upload photos first with POST /files/uploads/many and send the returned links in photos (up to 5). availableDate is needed only for availability LATER, as a timestamp with a timezone. width and height are in feet.';
+
+const NOT_YOURS = 'This board does not belong to your account.';
+const CODE_NOT_YOURS = 'This media partner ID is not assigned to your account.';
+
+/** Validates a body against the DTO for the caller's role. */
+function validateAs<T>(dto: new () => T, body: unknown): Promise<T> {
+  return new ValidationPipe(strict).transform(body, {
+    type: 'body',
+    metatype: dto,
+  }) as Promise<T>;
+}
 
 @ApiTags('Media Partner Billboards')
 @ApiAuth()
@@ -42,81 +90,236 @@ export class MediaPartnerBillboardController {
 
   @Post('/admins')
   @ApiOperation({
-    summary: 'Create a board (legacy)',
-    description: 'No auth check and no validation.',
+    summary: 'Add a board as an admin (old route)',
+    description:
+      'Admin only. Same body, rules and result as POST /billboards/admins, which new code should use. partnerId can be any existing Partner ID. The board is saved as Approved. ' +
+      FORM_HELP,
   })
-  @ApiCreated('The saved board document', storedBoardExample)
-  adminCreateBillboard(@Body() payload: Billboard) {
-    return this.billboardService.createBillboard(payload);
+  @ApiAdminOnly()
+  @ApiBody({
+    type: CreateAdminBillboardDto,
+    examples: {
+      now: { summary: 'Available now', value: partnerBoardCreateBody },
+    },
+  })
+  @ApiCreated('The saved board (approvalStatus Approved)', storedBoardExample)
+  @ApiBadRequest(...CREATE_ERRORS)
+  @ApiNotFound('Media partner ID not found')
+  adminCreateBillboard(
+    @Token() token: TokenDto,
+    @Body(strictBody) payload: CreateAdminBillboardDto,
+  ) {
+    this.requireRole(token, RolesEnum.ADMIN);
+    return this.billboardService.createAdminBillboard(payload);
+  }
+
+  @Post('/partners')
+  @ApiOperation({
+    summary: 'Add a board (media partner)',
+    description:
+      "Media partner only: send the partner's access token. partnerId must be one of the partner's own Partner IDs, listed in partnerCodes from GET /media-partners/me/registration (any case; it is saved in upper case). The board is always saved as Pending and shows on the admin Boards page for review; customers see it only once an admin approves it (PATCH /billboards/admins/{id} with approvalStatus Approved). approvalStatus and any other field not in the schema are rejected with 400. " +
+      FORM_HELP,
+  })
+  @ApiBody({
+    type: CreateAdminBillboardDto,
+    examples: {
+      now: { summary: 'Available now', value: partnerBoardCreateBody },
+      later: { summary: 'Available from a date', value: partnerBoardLaterBody },
+    },
+  })
+  @ApiForbiddenResponse({
+    description: `One of:\n- Media partner access required (an admin or customer token)\n- ${CODE_NOT_YOURS} (partnerId belongs to another partner or to no one)`,
+    schema: {
+      example: { message: CODE_NOT_YOURS, error: 'Forbidden', statusCode: 403 },
+    },
+  })
+  @ApiCreated('The saved board (approvalStatus Pending)', pendingBoardExample)
+  @ApiBadRequest(...CREATE_ERRORS)
+  @ApiNotFound('Media partner ID not found (partnerId does not exist)')
+  partnerCreateBillboard(
+    @Token() token: TokenDto,
+    @Body(strictBody) payload: CreateAdminBillboardDto,
+  ) {
+    this.requireRole(token, RolesEnum.MEDIA_PARTNER);
+    return this.billboardService.createPartnerBillboard(
+      payload,
+      token.identifier,
+    );
   }
 
   @Patch('/:id')
   @ApiOperation({
-    summary: 'Edit a board',
+    summary: 'Edit a board (the partner who owns it, or an admin)',
+    description:
+      'Send only the fields that changed. Every field is optional and follows the create rules (a new state needs a city from it, a new mediaType a matching productType).\n\n' +
+      '**Media partner:** only boards under their own Partner IDs. partnerId can move the board to another of their own IDs only. approvalStatus is rejected (400). Any change sends the board back to Pending, so it leaves the marketplace until an admin approves it again. A body with no fields changes nothing.\n\n' +
+      '**Admin:** any board, with the body of PATCH /billboards/admins/{id} (new admin code should use that route). The approval status is kept unless approvalStatus is sent.\n\n' +
+      'Customers get 403.',
   })
   @ApiParam({ name: 'id', description: 'Board id' })
-  @ApiOk('The board document after the edit', storedBoardExample)
-  @ApiBadRequest()
-  @ApiNotFound('Billboard not found')
-  adminUpdateBillboard(
+  @ApiBody({
+    type: UpdatePartnerBillboardDto,
+    examples: {
+      price: { summary: 'Change the price', value: { price: 300000 } },
+      location: {
+        summary: 'Move to another state',
+        value: {
+          state: 'FCT',
+          city: 'Garki',
+          locationAddress: 'Ahmadu Bello Way',
+        },
+      },
+      later: {
+        summary: 'Available from a date',
+        value: {
+          availability: 'LATER',
+          availableDate: '2027-01-15T00:00:00+01:00',
+        },
+      },
+    },
+  })
+  @ApiForbiddenResponse({
+    description: `One of:\n- Media partner access required (a customer token)\n- ${NOT_YOURS} (the board is under another partner's ID)\n- ${CODE_NOT_YOURS} (the new partnerId is not theirs)`,
+    schema: {
+      example: { message: NOT_YOURS, error: 'Forbidden', statusCode: 403 },
+    },
+  })
+  @ApiOkExamples('The board after the edit', {
+    partner: {
+      summary: "A partner's edit: back to Pending",
+      value: { ...pendingBoardExample, price: 300000 },
+    },
+    admin: {
+      summary: "An admin's edit: status kept",
+      value: { ...storedBoardExample, price: 300000 },
+    },
+  })
+  @ApiBadRequest(
+    'property approvalStatus should not exist (a partner sent it, or any unknown field)',
+    'Product Name must belong to the selected Media Type.',
+    'City "Ikeja" does not belong to Abuja. When changing the state, send a city from that state too.',
+    'Select a valid future availability date.',
+  )
+  @ApiNotFound('Billboard not found', 'Media partner ID not found')
+  async updateBillboard(
+    @Token() token: TokenDto,
     @Param('id') id: string,
-    @Body() payload: UpdateBillboardDTO,
+    @Body() body: Record<string, unknown>,
   ) {
-    return this.billboardService.updateBillboard(id, payload);
+    if (token?.data?.role === RolesEnum.ADMIN) {
+      const dto = await validateAs(UpdateAdminBillboardDto, body);
+      return this.billboardService.updateAdminBillboard(id, dto);
+    }
+    this.requireRole(token, RolesEnum.MEDIA_PARTNER);
+    const dto = await validateAs(UpdatePartnerBillboardDto, body);
+    return this.billboardService.updatePartnerBillboard(
+      id,
+      dto,
+      token.identifier,
+    );
   }
 
   @Delete('/:id')
   @ApiOperation({
-    summary: 'Delete a board',
+    summary: 'Delete a board (the partner who owns it, or an admin)',
     description:
-      '409 while the board has an unpaid or confirmed booking that has not ended.',
+      'Permanently deletes the board, its photos, and its cart and favourite entries. Media partners can delete only boards under their own Partner IDs; customers get 403. Refused with 409 while the board has an unpaid or confirmed booking that has not ended.',
   })
   @ApiParam({ name: 'id', description: 'Board id' })
+  @ApiForbiddenResponse({
+    description: `One of:\n- Media partner access required (a customer token)\n- ${NOT_YOURS}`,
+    schema: {
+      example: { message: NOT_YOURS, error: 'Forbidden', statusCode: 403 },
+    },
+  })
   @ApiOk('Deleted', deletedBoardExample)
   @ApiNotFound('Billboard not found')
   @ApiConflict(
     'This board has an active or upcoming booking, so it can’t be deleted. Cancel the booking or wait until it ends.',
   )
-  deleteBillboard(@Param('id') id: string) {
-    return this.billboardService.deleteBillboard(id);
-  }
-
-  @Post('/partners')
-  @ApiOperation({
-    summary: 'Create a board (legacy)',
-    description: 'No auth check and no validation.',
-  })
-  @ApiCreated('The saved board document', storedBoardExample)
-  partnerCreateBillboard(@Body() payload: Billboard) {
-    return this.billboardService.createBillboard(payload);
+  deleteBillboard(@Token() token: TokenDto, @Param('id') id: string) {
+    if (token?.data?.role === RolesEnum.ADMIN) {
+      return this.billboardService.deleteBillboard(id);
+    }
+    this.requireRole(token, RolesEnum.MEDIA_PARTNER);
+    return this.billboardService.deletePartnerBillboard(id, token.identifier);
   }
 
   @Get('/search')
   @ApiOperation({
-    summary: 'Search boards (paged)',
+    summary: "Search boards (a partner's own, or all for admins)",
+    description:
+      "**Media partner:** only boards under their own Partner IDs, in every approval status (Pending, Approved, Declined), so check approvalStatus on each board. partnerId narrows to one of their IDs (their codes are in partnerCodes from GET /media-partners/me/registration); another partner's ID is a 403. A partner with no Partner ID yet gets an empty page.\n\n" +
+      '**Admin:** every board in every status; partnerId filters by any Partner ID.\n\n' +
+      'Customers get 403: they search with GET /billboards/search, which shows approved boards only.',
+  })
+  @ApiForbiddenResponse({
+    description: `One of:\n- Media partner access required (a customer token)\n- ${CODE_NOT_YOURS} (partnerId is another partner's)`,
+    schema: {
+      example: {
+        message: 'Media partner access required',
+        error: 'Forbidden',
+        statusCode: 403,
+      },
+    },
   })
   @ApiOk('One page of boards', boardSearchPageExample)
   @ApiBadRequest()
-  searchBillboards(
+  async searchBillboards(
     @Query() payload: SearchBillboardFilter,
     @Query() pg: PaginationFilter,
     @Token() token: TokenDto,
   ) {
-    return this.billboardService.searchBillboards(
-      payload,
-      pg,
-      token?.identifier,
-    );
+    if (token?.data?.role === RolesEnum.ADMIN) {
+      return this.billboardService.searchBillboards(payload, pg);
+    }
+    this.requireRole(token, RolesEnum.MEDIA_PARTNER);
+
+    const codes = await this.billboardService.partnerCodes(token.identifier);
+    const query = { ...payload };
+    if (query.partnerId !== undefined) {
+      const code = query.partnerId.trim().toUpperCase();
+      if (!codes.includes(code)) throw new ForbiddenException(CODE_NOT_YOURS);
+      query.partnerId = code;
+    }
+    return this.billboardService.searchBillboards(query, pg, undefined, {
+      partnerCodes: codes,
+    });
   }
 
   @Get('/:id')
   @ApiOperation({
-    summary: 'One board with pricing',
+    summary: 'One board with pricing (the partner who owns it, or an admin)',
+    description:
+      'The board as the board details page shows it: price with any discount, photos as signed links, status and whether it can be booked, in any approval status. Media partners can open only boards under their own Partner IDs. Customers get 403: they use GET /billboards/{id}.',
   })
   @ApiParam({ name: 'id', description: 'Board id' })
+  @ApiForbiddenResponse({
+    description: `One of:\n- Media partner access required (a customer token)\n- ${NOT_YOURS}`,
+    schema: {
+      example: { message: NOT_YOURS, error: 'Forbidden', statusCode: 403 },
+    },
+  })
   @ApiOk('The board with pricing and booking state', presentedBoardExample)
   @ApiNotFound('Billboard not found')
-  oneBillboard(@Param('id') id: string) {
-    return this.billboardService.getOneBillboardWithPricing(id);
+  oneBillboard(@Token() token: TokenDto, @Param('id') id: string) {
+    if (token?.data?.role === RolesEnum.ADMIN) {
+      return this.billboardService.getOneBillboardWithPricing(id);
+    }
+    this.requireRole(token, RolesEnum.MEDIA_PARTNER);
+    return this.billboardService.getPartnerBillboardWithPricing(
+      id,
+      token.identifier,
+    );
+  }
+
+  private requireRole(token: TokenDto, role: RolesEnum) {
+    if (token?.data?.role !== role) {
+      throw new ForbiddenException(
+        role === RolesEnum.ADMIN
+          ? 'Admin access required'
+          : 'Media partner access required',
+      );
+    }
   }
 }
