@@ -392,3 +392,16 @@ export const partnerEmailSentExamples = {
     value: { success: true, token: '4829173650', link: testLink },
   },
 };
+
+/** Forgot password: the link carries only the reset token. */
+export const partnerResetSentExamples = {
+  production: partnerEmailSentExamples.production,
+  testing: {
+    summary: 'Outside production, when an email was sent',
+    value: {
+      success: true,
+      token: 'q3Xr9mJb2kVd7sQwYt1LzN8cH5pE0aUfGiRoKy4xBvM',
+      link: 'https://partners.vaad.example/auth/reset-password?data=eyJ0b2tlbiI6InEzWHI5bUpiMmtWZDdzUXdZdDFMek44Y0g1cEUwYVVmR2lSb0t5NHhCdk0ifQ==',
+    },
+  },
+};

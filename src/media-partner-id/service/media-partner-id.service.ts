@@ -290,6 +290,17 @@ export class MediaPartnerIdService {
     );
   }
 
+  /** The codes assigned to one partner account. */
+  async codesOf(partnerAccountId: string) {
+    if (!Types.ObjectId.isValid(partnerAccountId)) return [];
+    const rows = await this.ids
+      .find({ mediaPartnerId: new Types.ObjectId(partnerAccountId) })
+      .select('code')
+      .lean()
+      .exec();
+    return rows.map((row) => row.code);
+  }
+
   async findByCode(code: string) {
     return this.ids
       .findOne({ code: normalizeCode(code) })
