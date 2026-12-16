@@ -132,7 +132,7 @@ describe('MediaPartnerIdService.remove', () => {
 
     await expect(service.remove(id)).rejects.toThrow(
       new ConflictException(
-        'MP-001 is used by 2 boards. Move them to another partner ID before deleting it.',
+        'MP-001 is used by 2 boards. Choose another partner ID to move them to (reassignTo).',
       ),
     );
     expect(ids.deleteOne).not.toHaveBeenCalled();
@@ -141,8 +141,48 @@ describe('MediaPartnerIdService.remove', () => {
   it('deletes an unused code', async () => {
     const { service, ids, id } = setup({ code: 'MP-001' });
 
-    await expect(service.remove(id)).resolves.toEqual({ id, deleted: true });
+    await expect(service.remove(id)).resolves.toEqual({
+      id,
+      deleted: true,
+      code: 'MP-001',
+      boardsMoved: 0,
+      reassignedTo: null,
+    });
     expect(ids.deleteOne).toHaveBeenCalled();
+  });
+
+  it('moves the boards to another code, then deletes', async () => {
+    const { service, ids, boards, id } = setup({ code: 'MP-001' });
+    boards.countDocuments.mockReturnValue({ exec: () => Promise.resolve(2) });
+    boards.updateMany.mockResolvedValue({ modifiedCount: 2 });
+    const target = new Types.ObjectId();
+    ids.findById
+      .mockImplementationOnce(
+        () => chain({ _id: new Types.ObjectId(id), code: 'MP-001' }) as never,
+      )
+      .mockImplementationOnce(
+        () =>
+          ({ select: () => chain({ _id: target, code: 'MP-002' }) }) as never,
+      );
+
+    await expect(service.remove(id, target.toString())).resolves.toMatchObject({
+      boardsMoved: 2,
+      reassignedTo: 'MP-002',
+    });
+    expect(boards.updateMany).toHaveBeenCalledWith(
+      { partnerId: 'MP-001' },
+      { $set: { partnerId: 'MP-002' } },
+      expect.anything(),
+    );
+    expect(ids.deleteOne).toHaveBeenCalled();
+  });
+
+  it('refuses moving the boards to the same ID', async () => {
+    const { service, ids, id } = setup({ code: 'MP-001' });
+    await expect(service.remove(id, id)).rejects.toThrow(
+      'Choose a different partner ID to move the billboards to',
+    );
+    expect(ids.deleteOne).not.toHaveBeenCalled();
   });
 });
 

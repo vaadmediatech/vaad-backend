@@ -17,13 +17,16 @@ import type { TokenDto } from '@app/util/auth/dto/token.dto';
 import { RolesEnum } from '@app/util/auth/enum/roles.enum';
 import {
   CreateMediaPartnerIdDto,
+  DeleteMediaPartnerIdQuery,
   ListMediaPartnerIdsQuery,
+  MediaPartnerIdOptionsQuery,
   UpdateMediaPartnerIdDto,
 } from '../dto/create-media-partner-id.dto';
 import { MediaPartnerIdService } from '../service/media-partner-id.service';
 import {
   ApiAdminAuth,
   ApiOk,
+  ApiOkExamples,
   ApiCreated,
   ApiBadRequest,
   ApiNotFound,
@@ -31,6 +34,7 @@ import {
 } from '@app/util/swagger/api-docs.decorators';
 import {
   partnerIdDeletedExample,
+  partnerIdReassignedExample,
   partnerIdExample,
   partnerIdOptionsExample,
   partnerIdPageExample,
@@ -50,7 +54,8 @@ export class MediaPartnerIdController {
   @Post()
   @ApiOperation({
     summary: 'Create a partner ID',
-    description: 'Unknown fields are rejected.',
+    description:
+      'The Create Media Partner ID dialog. Body: code (required), mediaPartnerId (optional: the partner from "Assign to existing media partner"; list them with GET /media-partners/admins/options). The code is trimmed and saved in upper case. Unknown fields are rejected. Also used by "+ Create ID" in the Delete dialog\'s dropdown.',
   })
   @ApiCreated(
     'The new partner ID; code is saved in upper case',
@@ -71,7 +76,8 @@ export class MediaPartnerIdController {
   @Get()
   @ApiOperation({
     summary: 'The Partner IDs table (paged)',
-    description: 'Query: page, limit, search, status.',
+    description:
+      'Query: page, limit, search (code, partner email, name or business name), status (ASSIGNED or UNASSIGNED). Each row has partner (null when unassigned; show partner.email in the email column) and boardCount (No of associated boards). count 0 means the empty state.',
   })
   @ApiOk('One page of partner IDs', partnerIdPageExample)
   @ApiBadRequest()
@@ -87,19 +93,26 @@ export class MediaPartnerIdController {
   /** Every code as { _id, code, mediaPartnerId }, for the board form. */
   @Get('options')
   @ApiOperation({
-    summary: 'Partner IDs for the board form',
-    description: 'Every code as { _id, code, mediaPartnerId }.',
+    summary: 'Partner IDs for dropdowns',
+    description:
+      'Codes as { _id, code, mediaPartnerId }, A to Z. For the board form, and for "Reassign billboards to" in the Delete dialog: pass exclude=<the ID being deleted> and search=<typed text>.',
   })
-  @ApiOk('Every code, A to Z', partnerIdOptionsExample)
-  options(@Token() token: TokenDto) {
+  @ApiOk('Matching codes, A to Z', partnerIdOptionsExample)
+  @ApiBadRequest('exclude must be a mongodb id')
+  options(
+    @Token() token: TokenDto,
+    @Query(new ValidationPipe({ whitelist: true, transform: true }))
+    query: MediaPartnerIdOptionsQuery,
+  ) {
     this.requireAdmin(token);
-    return this.service.options();
+    return this.service.options(query);
   }
 
   @Get(':id')
   @ApiOperation({
     summary: 'One partner ID',
-    description: '404 if it does not exist.',
+    description:
+      'For the Unassign and Delete dialogs: code (ID), partner.businessName (Current Partner) and boardCount (Associated Billboards). "View partner details" uses partner._id with GET /media-partners/admins/{id}. 404 if it does not exist.',
   })
   @ApiParam({ name: 'id', description: 'Partner ID record id' })
   @ApiOk('The partner ID', partnerIdExample)
@@ -115,7 +128,7 @@ export class MediaPartnerIdController {
   @ApiOperation({
     summary: 'Edit, assign or unassign a partner ID',
     description:
-      'code edits the ID; mediaPartnerId assigns it to a partner, or null unassigns it.',
+      'Edit ID: { code } (boards using the old code are moved to the new one). Assign to partner: { mediaPartnerId }. Unassign ID: { mediaPartnerId: null } (the ID and its boards stay; only the partner link is removed).',
   })
   @ApiParam({ name: 'id', description: 'Partner ID record id' })
   @ApiOk('The partner ID after the edit', partnerIdExample)
@@ -131,22 +144,41 @@ export class MediaPartnerIdController {
     return this.service.update(id, dto);
   }
 
-  /** 409 while boards still use the code. */
+  /** Delete ID, or "Delete & Reassign" with ?reassignTo. */
   @Delete(':id')
   @ApiOperation({
-    summary: 'Delete a partner ID',
-    description: '409 while boards still use the code.',
+    summary: 'Delete a partner ID (Delete & Reassign)',
+    description:
+      'An ID no board uses is deleted straight away. When boards use it (boardCount > 0 from GET /media-partner-ids/admins/{id}), pass ?reassignTo=<another Partner ID record id>: the boards move to that code and this ID is deleted together, or nothing changes. Without reassignTo that is a 409.',
   })
   @ApiParam({ name: 'id', description: 'Partner ID record id' })
-  @ApiOk('Deleted', partnerIdDeletedExample)
-  @ApiBadRequest("Invalid ObjectId: 'abc' is not a valid MongoDB ObjectId")
-  @ApiNotFound('Media partner ID not found')
-  @ApiConflict(
-    'VAAD-MP-0049 is used by 2 boards. Move them to another partner ID before deleting it.',
+  @ApiOkExamples('Deleted', {
+    unused: { summary: 'No boards used it', value: partnerIdDeletedExample },
+    reassigned: {
+      summary: 'Boards moved with ?reassignTo',
+      value: partnerIdReassignedExample,
+    },
+  })
+  @ApiBadRequest(
+    "Invalid ObjectId: 'abc' is not a valid MongoDB ObjectId",
+    'reassignTo must be a mongodb id',
+    'Choose a different partner ID to move the billboards to',
   )
-  remove(@Token() token: TokenDto, @Param('id', IsObjectIdPipe) id: string) {
+  @ApiNotFound(
+    'Media partner ID not found',
+    'The partner ID to move billboards to was not found',
+  )
+  @ApiConflict(
+    'VAAD-MP-0024 is used by 12 boards. Choose another partner ID to move them to (reassignTo).',
+  )
+  remove(
+    @Token() token: TokenDto,
+    @Param('id', IsObjectIdPipe) id: string,
+    @Query(new ValidationPipe({ whitelist: true }))
+    query: DeleteMediaPartnerIdQuery,
+  ) {
     this.requireAdmin(token);
-    return this.service.remove(id);
+    return this.service.remove(id, query.reassignTo);
   }
 
   private requireAdmin(token: TokenDto) {

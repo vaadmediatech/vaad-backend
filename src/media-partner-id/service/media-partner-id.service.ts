@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -10,6 +11,7 @@ import { MediaPartnerService } from 'src/media-partner/service/media-partner.ser
 import {
   CreateMediaPartnerIdDto,
   ListMediaPartnerIdsQuery,
+  MediaPartnerIdOptionsQuery,
   MediaPartnerIdStatus,
   UpdateMediaPartnerIdDto,
 } from '../dto/create-media-partner-id.dto';
@@ -113,14 +115,22 @@ export class MediaPartnerIdService {
       totalPages,
       nextPage: page + 1 > totalPages ? null : page + 1,
       currentPage: page,
-      foundItems: items.map((item) => this.toView(item)),
+      foundItems: await this.withBoardCounts(items),
     };
   }
 
-  /** Every code, for the board form's Partner ID dropdown. */
-  options() {
+  /**
+   * Codes for dropdowns: the board form's Partner ID, and "Reassign
+   * billboards to" in the Delete dialog (?exclude= the ID being deleted).
+   */
+  options(query: MediaPartnerIdOptionsQuery = {}) {
+    const filter: QueryFilter<MediaPartnerId> = {};
+    if (query.search) {
+      filter.code = new RegExp(escapeRegex(query.search), 'i');
+    }
+    if (query.exclude) filter._id = { $ne: new Types.ObjectId(query.exclude) };
     return this.ids
-      .find()
+      .find(filter)
       .select('code mediaPartnerId')
       .sort({ code: 1 })
       .lean()
@@ -135,7 +145,10 @@ export class MediaPartnerIdService {
       .orFail(new NotFoundException('Media partner ID not found'))
       .exec();
 
-    return this.toView(item);
+    const boardCount = await this.boards
+      .countDocuments({ partnerId: item.code })
+      .exec();
+    return this.toView(item, boardCount);
   }
 
   /**
@@ -190,8 +203,13 @@ export class MediaPartnerIdService {
     return this.getOne(id);
   }
 
-  /** Refused while boards use the code: move them to another ID first. */
-  async remove(id: string) {
+  /**
+   * Delete ID. When boards use the code they must be moved first: pass
+   * reassignTo (another Partner ID record id) and the boards are moved to
+   * that code and this ID deleted in one transaction ("Delete & Reassign").
+   * Without it the delete is refused with 409.
+   */
+  async remove(id: string, reassignTo?: string) {
     const current = await this.ids
       .findById(id)
       .orFail(new NotFoundException('Media partner ID not found'))
@@ -201,14 +219,55 @@ export class MediaPartnerIdService {
       .countDocuments({ partnerId: current.code })
       .exec();
 
-    if (boardCount > 0) {
+    let target: { _id: Types.ObjectId; code: string } | null = null;
+    if (reassignTo) {
+      if (reassignTo === id) {
+        throw new BadRequestException(
+          'Choose a different partner ID to move the billboards to',
+        );
+      }
+      target = await this.ids
+        .findById(reassignTo)
+        .select('code')
+        .lean<{ _id: Types.ObjectId; code: string }>()
+        .orFail(
+          new NotFoundException(
+            'The partner ID to move billboards to was not found',
+          ),
+        )
+        .exec();
+    } else if (boardCount > 0) {
       throw new ConflictException(
-        `${current.code} is used by ${boardCount} board${boardCount === 1 ? '' : 's'}. Move ${boardCount === 1 ? 'it' : 'them'} to another partner ID before deleting it.`,
+        `${current.code} is used by ${boardCount} board${boardCount === 1 ? '' : 's'}. Choose another partner ID to move ${boardCount === 1 ? 'it' : 'them'} to (reassignTo).`,
       );
     }
 
-    await this.ids.deleteOne({ _id: current._id }).exec();
-    return { id, deleted: true };
+    let boardsMoved = 0;
+    const session = await this.ids.startSession();
+    try {
+      await session.withTransaction(async () => {
+        boardsMoved = 0;
+        if (target) {
+          const moved = await this.boards.updateMany(
+            { partnerId: current.code },
+            { $set: { partnerId: target.code } },
+            { session },
+          );
+          boardsMoved = moved.modifiedCount ?? 0;
+        }
+        await this.ids.deleteOne({ _id: current._id }, { session });
+      });
+    } finally {
+      await session.endSession();
+    }
+
+    return {
+      id,
+      deleted: true,
+      code: current.code,
+      boardsMoved,
+      reassignedTo: target ? target.code : null,
+    };
   }
 
   /**
@@ -238,7 +297,26 @@ export class MediaPartnerIdService {
       .exec();
   }
 
-  private toView(item: IdWithPartner) {
+  /** Adds each row's board count with one query for the whole page. */
+  private async withBoardCounts(items: IdWithPartner[]) {
+    const codes = items.map((item) => item.code);
+    const counts = new Map<string, number>();
+    if (codes.length) {
+      const rows = await this.boards
+        .aggregate<{
+          _id: string;
+          count: number;
+        }>([
+          { $match: { partnerId: { $in: codes } } },
+          { $group: { _id: '$partnerId', count: { $sum: 1 } } },
+        ])
+        .exec();
+      for (const row of rows) counts.set(row._id, row.count);
+    }
+    return items.map((item) => this.toView(item, counts.get(item.code) ?? 0));
+  }
+
+  private toView(item: IdWithPartner, boardCount = 0) {
     const partner = item.mediaPartnerId;
 
     return {
@@ -255,6 +333,7 @@ export class MediaPartnerIdService {
             businessName: partner.businessName ?? null,
           }
         : null,
+      boardCount,
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     };

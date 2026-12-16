@@ -76,3 +76,32 @@ export class ListMediaPartnerIdsQuery {
   @IsEnum(MediaPartnerIdStatus)
   status?: MediaPartnerIdStatus;
 }
+
+/** GET options: ?search narrows by code, ?exclude leaves one ID out. */
+export class MediaPartnerIdOptionsQuery {
+  @ApiPropertyOptional({ description: 'Part of a code, any case' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  search?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'A Partner ID record id to leave out: the one being deleted, in "Reassign billboards to"',
+  })
+  @IsOptional()
+  @IsMongoId()
+  exclude?: string;
+}
+
+/** DELETE query. */
+export class DeleteMediaPartnerIdQuery {
+  @ApiPropertyOptional({
+    description:
+      'Required when boards use this ID: the Partner ID record id to move them to ("Delete & Reassign")',
+  })
+  @IsOptional()
+  @IsMongoId()
+  reassignTo?: string;
+}

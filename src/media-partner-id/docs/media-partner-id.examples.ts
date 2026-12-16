@@ -12,6 +12,7 @@ export const partnerIdExample = {
     fullName: 'Tunde Bello',
     businessName: 'Bello Outdoor Ltd',
   },
+  boardCount: 12,
   createdAt: '2026-11-02T09:00:00.000Z',
   updatedAt: '2026-11-02T09:00:00.000Z',
 };
@@ -37,4 +38,15 @@ export const partnerIdOptionsExample = [
 export const partnerIdDeletedExample = {
   id: '6b0a11c2d4e5f60718293a4b',
   deleted: true,
+  code: 'VAAD-MP-0050',
+  boardsMoved: 0,
+  reassignedTo: null,
+};
+
+export const partnerIdReassignedExample = {
+  id: '6b0a11c2d4e5f60718293a4b',
+  deleted: true,
+  code: 'VAAD-MP-0024',
+  boardsMoved: 12,
+  reassignedTo: 'VAAD-MP-0001',
 };
