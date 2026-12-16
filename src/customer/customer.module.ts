@@ -13,12 +13,19 @@ import {
 import { User, UserSchema } from 'src/users/schema/users.schema';
 import { AdminCustomerController } from './controller/admin-customer.controller';
 import { CustomerService } from './service/customer.service';
+import { CustomerAdminService } from './service/customer-admin.service';
+import { ActivityModule } from 'src/activity/activity.module';
+import { BullModule } from '@nestjs/bullmq';
+import { OtpModule } from '@app/util/otp/otp.module';
 
-/** The admin Customer Profile page. */
+/** The admin Customers pages: list, cards, chart, export, details, Manage. */
 @Module({
   controllers: [AdminCustomerController],
-  providers: [CustomerService],
+  providers: [CustomerService, CustomerAdminService],
   imports: [
+    ActivityModule,
+    OtpModule,
+    BullModule.registerQueue({ name: 'EMAIL_QUEUE' }),
     MongooseModule.forFeature([
       { name: User.name, schema: UserSchema },
       { name: Booking.name, schema: BookingSchema },

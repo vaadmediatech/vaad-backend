@@ -8,6 +8,10 @@ import { Order } from 'src/order/schema/order.schema';
 import { endDateOf, placeOf } from 'src/order/service/booking-pricing';
 import { Transaction } from 'src/transaction/schema/transaction.schema';
 import { User } from 'src/users/schema/users.schema';
+import {
+  DEACTIVATION_REASON_LABELS,
+  DeactivationReasonEnum,
+} from 'src/users/dto/user.dto';
 import { CustomerPageDto } from '../dto/customer.dto';
 
 type BoardFields = {
@@ -54,7 +58,9 @@ export class CustomerService {
     const userId = this.userId(id);
     const user = await this.users
       .findById(userId)
-      .select('fullName email phoneNumber status createdAt')
+      .select(
+        'fullName email phoneNumber status createdAt deactivation deletedAt lastNudge',
+      )
       .lean<User & { _id: Types.ObjectId; createdAt?: Date }>()
       .exec();
     if (!user) throw new NotFoundException('Customer not found');
@@ -97,6 +103,19 @@ export class CustomerService {
       totalBookings,
       totalSpend: spend?.total ?? 0,
       activeCampaigns,
+      deactivation: user.deactivation
+        ? {
+            reason: user.deactivation.reason,
+            reasonLabel:
+              DEACTIVATION_REASON_LABELS[
+                user.deactivation.reason as DeactivationReasonEnum
+              ] ?? null,
+            note: user.deactivation.note ?? null,
+            at: user.deactivation.at,
+          }
+        : null,
+      deletedAt: user.deletedAt ?? null,
+      lastNudgedAt: user.lastNudge?.at ?? null,
     };
   }
 
