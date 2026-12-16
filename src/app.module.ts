@@ -89,7 +89,12 @@ export class AppModule implements NestModule {
         { path: '/auth/users/sign-up', method: RequestMethod.POST },
         { path: '/auth/users/generate-tokens', method: RequestMethod.POST },
         { path: '/auth/users/login', method: RequestMethod.POST },
+        {
+          path: '/auth/users/resend-verification',
+          method: RequestMethod.POST,
+        },
         { path: '/auth/users/forget-password', method: RequestMethod.POST },
+        { path: '/auth/users/reset-password', method: RequestMethod.POST },
         { path: '/auth/users/refresh-tokens', method: RequestMethod.POST },
         //
         { path: '/auth/media-partners/sign-up', method: RequestMethod.POST },
@@ -107,6 +112,10 @@ export class AppModule implements NestModule {
           method: RequestMethod.POST,
         },
         {
+          path: '/auth/media-partners/reset-password',
+          method: RequestMethod.POST,
+        },
+        {
           path: '/auth/media-partners/refresh-tokens',
           method: RequestMethod.POST,
         },
@@ -114,6 +123,8 @@ export class AppModule implements NestModule {
         { path: '/auth/admins/generate-tokens', method: RequestMethod.POST },
         { path: '/auth/admins/login', method: RequestMethod.POST },
         { path: '/auth/admins/forget-password', method: RequestMethod.POST },
+        // Uses the emailed reset token instead of a login.
+        { path: '/auth/admins/reset-password', method: RequestMethod.POST },
         { path: '/auth/admins/refresh-tokens', method: RequestMethod.POST },
         //
         { path: '/requests/media-plans', method: RequestMethod.POST },
