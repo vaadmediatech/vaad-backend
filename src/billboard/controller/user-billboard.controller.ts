@@ -54,7 +54,7 @@ export class BillboardController {
   @ApiOperation({
     summary: 'Explore boards (paged)',
     description:
-      'Approved boards only, filtered by the query. Returns { result } in the paged shape.',
+      'Approved boards only, filtered by the query. Returns { result } in the paged shape. Photos on every board are signed links that work for 1 hour (the bucket is private); refetch after that rather than caching them.',
   })
   @ApiOk(
     'No token needed. favorite is filled only when a token is sent.',
@@ -80,7 +80,7 @@ export class BillboardController {
   @ApiOperation({
     summary: 'Landing page boards, grouped by media type',
     description:
-      'Approved boards only. Returns { landingPageBillboards: { <mediaType>: boards[] } }.',
+      'Approved boards only. Returns { landingPageBillboards: { <mediaType>: boards[] } }. Photos on every board are signed links that work for 1 hour (the bucket is private); refetch after that rather than caching them.',
   })
   @ApiBearerAuth()
   @ApiOk(
@@ -123,7 +123,7 @@ export class BillboardController {
   @ApiOperation({
     summary: 'Board details page',
     description:
-      'The board with signed photo links, price, discountedPrice, currentPrice, status, availableInDays, bookable and unavailableReason. 404 if it does not exist.',
+      'The board with signed photo links (1 hour), price, discountedPrice, currentPrice, status, availableInDays, bookable and unavailableReason. 404 if it does not exist.',
   })
   @ApiAuth()
   @ApiParam({ name: 'id', description: 'Board id' })

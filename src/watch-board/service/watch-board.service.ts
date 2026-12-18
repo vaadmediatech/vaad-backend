@@ -15,6 +15,10 @@ import { Billboard } from 'src/billboard/schema/billboard.schema';
 import { BillboardService } from 'src/billboard/service/billboard.service';
 import { BillBoardApprovalEnum } from 'src/billboard/enum/billboard.enum';
 import {
+  bookingBlockReason,
+  HELD_BOARD_STATUSES,
+} from 'src/billboard/service/board-status';
+import {
   boardAvailableTemplate,
   watchNudgeTemplate,
 } from 'src/notification/templates/account-emails';
@@ -47,6 +51,7 @@ type BoardFields = {
   state?: string;
   approvalStatus?: string;
   availableDate?: Date | null;
+  adminStatus?: string | null;
 };
 
 /** The board's name as the admin pages show it (boards have no title). */
@@ -67,15 +72,20 @@ export const boardType = (board?: Partial<BoardFields> | null) =>
     ? 'Digital'
     : 'Static';
 
-/** Bookable: approved and past its available date (as on the board page). */
+/** Bookable: approved and available (as on the board page). */
 const isAvailable = (board: Partial<BoardFields> | null, at: Date) =>
   !!board &&
-  board.approvalStatus === BillBoardApprovalEnum.Approved &&
-  !!board.availableDate &&
-  new Date(board.availableDate).getTime() <= at.getTime();
+  bookingBlockReason(
+    {
+      approvalStatus: board.approvalStatus,
+      availableDate: board.availableDate,
+      adminStatus: board.adminStatus,
+    },
+    at,
+  ) === null;
 
 const BOARD_FIELDS =
-  'mediaType productType locationAddress city state approvalStatus availableDate';
+  'mediaType productType locationAddress city state approvalStatus availableDate adminStatus';
 
 /**
  * Watch Board: customers watch boards that are not available yet and get
@@ -223,6 +233,7 @@ export class WatchBoardService {
           $match: {
             'board.approvalStatus': BillBoardApprovalEnum.Approved,
             'board.availableDate': { $lte: now },
+            'board.adminStatus': { $nin: HELD_BOARD_STATUSES },
           },
         },
         {
@@ -307,6 +318,16 @@ export class WatchBoardService {
                     { $lte: ['$board.availableDate', at] },
                     {
                       $ne: [{ $ifNull: ['$board.availableDate', null] }, null],
+                    },
+                    {
+                      $not: [
+                        {
+                          $in: [
+                            { $ifNull: ['$board.adminStatus', ''] },
+                            HELD_BOARD_STATUSES,
+                          ],
+                        },
+                      ],
                     },
                   ],
                 },

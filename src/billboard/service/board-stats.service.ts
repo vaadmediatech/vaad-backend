@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { BillBoardStatusEnum } from '../enum/billboard.enum';
+import { HELD_BOARD_STATUSES } from './board-status';
 import { Cron } from '@nestjs/schedule';
 import { Model, Types } from 'mongoose';
 import {
@@ -52,6 +54,10 @@ function metric(count: number, lastWeekCount: number | null | undefined) {
  * - reserved: otherwise, a PENDING or CONFIRMED booking hasn't ended
  *   (pending, or confirmed but not started yet);
  * - available: otherwise, its availableDate has passed.
+ * An admin can also set a board Reserved, Live or Unavailable on the
+ * Boards table (adminStatus): Live and Reserved then count as such, and
+ * none of the three counts as available. adminStatus is the board's
+ * current setting, so past counts use it too.
  * A booking ends at startDate + durationInMonths, as in deleteBillboard.
  */
 @Injectable()
@@ -120,19 +126,33 @@ export class BoardStatsService {
     // was deleted; boards added after `now` didn't exist yet.
     const existed = { createdAt: { $lte: now } };
 
+    const isLive = {
+      $or: [
+        { _id: { $in: liveIds } },
+        { adminStatus: BillBoardStatusEnum.LIVE },
+      ],
+    };
     const [total, available, reserved, live] = await Promise.all([
       this.boards.countDocuments(existed).exec(),
       this.boards
         .countDocuments({
           ...existed,
           availableDate: { $lte: now },
+          adminStatus: { $nin: HELD_BOARD_STATUSES },
           _id: { $nin: bookedIds },
         })
         .exec(),
       this.boards
-        .countDocuments({ ...existed, _id: { $in: reservedIds } })
+        .countDocuments({
+          ...existed,
+          $or: [
+            { _id: { $in: reservedIds } },
+            { adminStatus: BillBoardStatusEnum.RESERVED },
+          ],
+          $nor: [isLive],
+        })
         .exec(),
-      this.boards.countDocuments({ ...existed, _id: { $in: liveIds } }).exec(),
+      this.boards.countDocuments({ ...existed, ...isLive }).exec(),
     ]);
 
     return { total, available, reserved, live };

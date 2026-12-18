@@ -28,6 +28,7 @@ import {
   BillboardServiceCategory,
   BillboardMediaTypeEnum,
   BillboardLandmark,
+  BillBoardStatusEnum,
 } from '../enum/billboard.enum';
 
 /** Matches the admin form's MAX_FILES. */
@@ -238,6 +239,15 @@ export class UpdateAdminBillboardDto {
   approvalStatus?: BillBoardApprovalEnum;
 
   @ApiPropertyOptional({
+    enum: BillBoardStatusEnum,
+    description:
+      'The Status dropdown (approved boards only). available opens the board for booking from now; reserved, live and unavailable take it off the market until set back to available. Not together with availability.',
+  })
+  @IsOptional()
+  @IsEnum(BillBoardStatusEnum)
+  status?: BillBoardStatusEnum;
+
+  @ApiPropertyOptional({
     nullable: true,
     description: 'A discount id, or null to remove the board’s discount',
   })
@@ -248,7 +258,7 @@ export class UpdateAdminBillboardDto {
   @ApiPropertyOptional({
     type: [String],
     description:
-      'The full photo list after the edit: kept photos plus new uploads',
+      "The full photo list after the edit, in display order: kept photos plus new uploads (fileUrls from POST /files/uploads/many). Kept photos can be sent back exactly as GET returned them (signed): each is saved as the board's existing link for that photo, so nothing changes in the database. A photo left out is removed from the board. 1 to 5 photos.",
   })
   @IsOptional()
   @IsArray()
@@ -276,5 +286,5 @@ export class UpdateAdminBillboardDto {
  */
 export class UpdatePartnerBillboardDto extends OmitType(
   UpdateAdminBillboardDto,
-  ['approvalStatus'] as const,
+  ['approvalStatus', 'status'] as const,
 ) {}

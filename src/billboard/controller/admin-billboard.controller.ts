@@ -10,7 +10,7 @@ import {
   Query,
   ValidationPipe,
 } from '@nestjs/common';
-import { ApiOperation, ApiTags, ApiParam } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiTags, ApiParam } from '@nestjs/swagger';
 import { Token } from '@app/util';
 import type { TokenDto } from '@app/util/auth/dto/token.dto';
 import { RolesEnum } from '@app/util/auth/enum/roles.enum';
@@ -41,6 +41,8 @@ import {
   analyticsExample,
   boardSearchPageExample,
   boardStatsExample,
+  NEW_UPLOAD,
+  PHOTO,
   createdBoardExample,
   deletedBoardExample,
   storedBoardExample,
@@ -61,7 +63,7 @@ export class AdminBillboardController {
   @ApiOperation({
     summary: 'Add a board',
     description:
-      'Unknown fields are rejected. Returns the new board with its status.',
+      'Unknown fields are rejected. Returns the new board with its status. Photos: send fileUrls from POST /files/uploads/many in photos; the response returns them signed for 1 hour.',
   })
   @ApiAdminOnly()
   @ApiCreated('The new board', createdBoardExample)
@@ -87,7 +89,7 @@ export class AdminBillboardController {
       _id: board._id.toString(),
       partnerId: board.partnerId,
       availableDate: board.availableDate,
-      status: getBoardStatus(board.availableDate),
+      status: getBoardStatus(board),
       mediaType: board.mediaType,
       productType: board.productType,
       price: board.price,
@@ -102,7 +104,7 @@ export class AdminBillboardController {
       dimension: board.dimension,
       approvalStatus: board.approvalStatus,
       discountId: board.discountId?.toString(),
-      photos: board.photos,
+      photos: await this.fileService.toReadableUrls(board.photos),
       description: board.description,
     };
   }
@@ -111,12 +113,41 @@ export class AdminBillboardController {
   @ApiOperation({
     summary: 'Edit a board (Edit Details)',
     description:
-      'Send only what changed; unknown fields are rejected. Returns the board as GET /billboards/admins/{id} does. Setting approvalStatus to Approved on a media partner\u2019s board needs that partner\u2019s registration approved first (PATCH /media-partners/admins/{id}/verification).',
+      'Send only what changed; unknown fields are rejected. Returns the board as GET /billboards/admins/{id} does. Setting approvalStatus to Approved on a media partner\u2019s board needs that partner\u2019s registration approved first (PATCH /media-partners/admins/{id}/verification).\n\n**Status dropdown** (approved boards; Pending boards show the badge only): send { "status": ... } alone.\n- available: open for booking now (an availableDate in the future becomes now).\n- reserved, live, unavailable: off the market (customers see it but cannot book or add it to the cart) until set back to available. The board keeps its availableDate.\n\nThe response status, the table, the cards (GET /billboards/admins/stats) and the All Status filter (?status=) follow it. Each change is in the activity log.\n\n**Photos:** send the full list: the photos kept, as GET returned them (signed links are fine), plus fileUrls of new uploads. The response returns them signed for 1 hour; the database keeps the plain links.',
   })
   @ApiAdminOnly()
   @ApiParam({ name: 'id', description: 'Board id' })
-  @ApiOk('The board after the edit', adminBoardExample)
+  @ApiBody({
+    type: UpdateAdminBillboardDto,
+    examples: {
+      reserved: { summary: 'Status: Reserved', value: { status: 'reserved' } },
+      live: { summary: 'Status: Live', value: { status: 'live' } },
+      unavailable: {
+        summary: 'Status: Unavailable',
+        value: { status: 'unavailable' },
+      },
+      available: {
+        summary: 'Status: Available (open for booking now)',
+        value: { status: 'available' },
+      },
+      details: {
+        summary: 'Edit Details',
+        value: { price: 275000, locationAddress: 'Allen Avenue, Ikeja' },
+      },
+      photos: {
+        summary: 'Photos: keep one (as shown) and add a new upload',
+        value: { photos: [PHOTO, NEW_UPLOAD] },
+      },
+    },
+  })
+  @ApiOk('The board after the edit', {
+    ...adminBoardExample,
+    status: 'reserved',
+  })
   @ApiBadRequest(
+    'Approve this board before changing its status',
+    'Send status or availability, not both',
+    'status must be one of the following values: available, reserved, live, unavailable',
     'Product Name must belong to the selected Media Type.',
     'Select a valid future availability date.',
     'Unknown state "Lagoss". Use a state from /billboards/assets.',
@@ -164,13 +195,13 @@ export class AdminBillboardController {
   @ApiOperation({
     summary: 'Add a board for a partner (same as POST /billboards/admins)',
     description:
-      'Admin only. Same body and rules as POST /billboards/admins, which new code should use. The board is Approved.',
+      'Admin only. Same body and rules as POST /billboards/admins, which new code should use. The board is Approved. Photos come back signed for 1 hour.',
   })
   @ApiAdminOnly()
-  @ApiCreated('The saved board document', storedBoardExample)
+  @ApiCreated('The saved board (photos signed)', storedBoardExample)
   @ApiBadRequest('Product Name must belong to the selected Media Type.')
   @ApiNotFound('Media partner ID not found')
-  partnerCreateBillboard(
+  async partnerCreateBillboard(
     @Token() token: TokenDto,
     @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
     payload: CreateAdminBillboardDto,
@@ -178,13 +209,16 @@ export class AdminBillboardController {
     if (token?.data?.role !== RolesEnum.ADMIN) {
       throw new ForbiddenException('Admin access required');
     }
-    return this.billboardService.createAdminBillboard(payload);
+    return this.billboardService.withReadablePhotos(
+      await this.billboardService.createAdminBillboard(payload),
+    );
   }
 
   @Get()
   @ApiOperation({
     summary: 'The Boards table (paged)',
-    description: 'Same as /billboards/admins/search.',
+    description:
+      'Same as /billboards/admins/search. Photos on every board are signed links that work for 1 hour (the bucket is private); refetch after that rather than caching them.',
   })
   @ApiAdminOnly()
   @ApiOk('One page of boards', boardSearchPageExample)
@@ -200,7 +234,8 @@ export class AdminBillboardController {
   @Get('/search')
   @ApiOperation({
     summary: 'Search boards (paged)',
-    description: 'Includes boards not approved yet.',
+    description:
+      'Includes boards not approved yet. Photos on every board are signed links that work for 1 hour (the bucket is private); refetch after that rather than caching them.',
   })
   @ApiAdminOnly()
   @ApiOk('One page of boards', boardSearchPageExample)
@@ -255,7 +290,7 @@ export class AdminBillboardController {
   @ApiOperation({
     summary: 'One board, for the details page and Edit Details form',
     description:
-      'price is the normal price; discountedPrice is what customers pay now. Photos are signed links.',
+      'price is the normal price; discountedPrice is what customers pay now. Photos are signed links that work for 1 hour; the Edit Details form can send them back unchanged in photos.',
   })
   @ApiParam({ name: 'id', description: 'Board id' })
   @ApiOk('Any signed-in user can read this (no admin check)', adminBoardExample)
@@ -277,7 +312,7 @@ export class AdminBillboardController {
       ...pricing,
       // Stored photo URLs point at a private bucket; return signed ones.
       photos: await this.fileService.toReadableUrls(json.photos),
-      status: getBoardStatus(board.availableDate),
+      status: getBoardStatus(board),
     };
   }
 }

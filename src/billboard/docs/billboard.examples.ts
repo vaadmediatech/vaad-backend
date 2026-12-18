@@ -14,8 +14,17 @@ import {
   BillboardServiceCategory,
 } from '../enum/billboard.enum';
 
-const PHOTO =
-  'https://vaad-dev-uploads.s3.eu-north-1.amazonaws.com/image/png/board.png?X-Amz-Expires=3600&X-Amz-Signature=...';
+/** A stored photo: the plain link saved on the board (403 in an <img>). */
+export const STORED_PHOTO =
+  'https://vaad-dev-uploads.s3.eu-north-1.amazonaws.com/image/png/board.png';
+
+/** The same photo as responses return it: signed, valid for 1 hour. */
+export const PHOTO =
+  STORED_PHOTO +
+  '?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=<credential>&X-Amz-Date=20261218T100000Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=<signature>';
+
+export const NEW_UPLOAD =
+  'https://vaad-dev-uploads.s3.eu-north-1.amazonaws.com/image/jpeg/0b9c-night-view.jpg';
 
 /** A board as stored. */
 const storedBoard = {
@@ -193,9 +202,7 @@ export const partnerBoardCreateBody = {
   state: 'Lagos',
   width: 20,
   height: 10,
-  photos: [
-    'https://vaad-dev-uploads.s3.eu-north-1.amazonaws.com/image/png/board.png',
-  ],
+  photos: [STORED_PHOTO],
   description: 'Faces outbound traffic at the junction',
 };
 

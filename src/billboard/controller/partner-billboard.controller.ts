@@ -46,6 +46,8 @@ import {
   deletedBoardExample,
   partnerBoardCreateBody,
   partnerBoardLaterBody,
+  NEW_UPLOAD,
+  PHOTO,
   pendingBoardExample,
   presentedBoardExample,
   storedBoardExample,
@@ -66,7 +68,7 @@ const CREATE_ERRORS = [
 ];
 
 const FORM_HELP =
-  'Dropdown values (mediaType with its productTypes, landmarks, states with their cities, illumination, format) come from GET /billboards/assets. Upload photos first with POST /files/uploads/many and send the returned links in photos (up to 5). availableDate is needed only for availability LATER, as a timestamp with a timezone. width and height are in feet.';
+  'Dropdown values (mediaType with its productTypes, landmarks, states with their cities, illumination, format) come from GET /billboards/assets. Photos: upload first with POST /files/uploads/many, show its previewUrls on the form, and send its fileUrls in photos (up to 5). The response returns photos as signed links that work for 1 hour. availableDate is needed only for availability LATER, as a timestamp with a timezone. width and height are in feet.';
 
 const NOT_YOURS = 'This board does not belong to your account.';
 const CODE_NOT_YOURS = 'This media partner ID is not assigned to your account.';
@@ -105,12 +107,14 @@ export class MediaPartnerBillboardController {
   @ApiCreated('The saved board (approvalStatus Approved)', storedBoardExample)
   @ApiBadRequest(...CREATE_ERRORS)
   @ApiNotFound('Media partner ID not found')
-  adminCreateBillboard(
+  async adminCreateBillboard(
     @Token() token: TokenDto,
     @Body(strictBody) payload: CreateAdminBillboardDto,
   ) {
     this.requireRole(token, RolesEnum.ADMIN);
-    return this.billboardService.createAdminBillboard(payload);
+    return this.billboardService.withReadablePhotos(
+      await this.billboardService.createAdminBillboard(payload),
+    );
   }
 
   @Post('/partners')
@@ -136,14 +140,16 @@ export class MediaPartnerBillboardController {
   @ApiCreated('The saved board (approvalStatus Pending)', pendingBoardExample)
   @ApiBadRequest(...CREATE_ERRORS)
   @ApiNotFound('Media partner ID not found (partnerId does not exist)')
-  partnerCreateBillboard(
+  async partnerCreateBillboard(
     @Token() token: TokenDto,
     @Body(strictBody) payload: CreateAdminBillboardDto,
   ) {
     this.requireRole(token, RolesEnum.MEDIA_PARTNER);
-    return this.billboardService.createPartnerBillboard(
-      payload,
-      token.identifier,
+    return this.billboardService.withReadablePhotos(
+      await this.billboardService.createPartnerBillboard(
+        payload,
+        token.identifier,
+      ),
     );
   }
 
@@ -152,6 +158,7 @@ export class MediaPartnerBillboardController {
     summary: 'Edit a board (the partner who owns it, or an admin)',
     description:
       'Send only the fields that changed. Every field is optional and follows the create rules (a new state needs a city from it, a new mediaType a matching productType).\n\n' +
+      '**Photos:** send the full list: the photos kept, as GET returned them (signed links are fine), plus fileUrls of new uploads. The response returns them signed for 1 hour; the database keeps the plain links.\n\n' +
       '**Media partner:** only boards under their own Partner IDs. partnerId can move the board to another of their own IDs only. approvalStatus is rejected (400). Any change sends the board back to Pending, so it leaves the marketplace until an admin approves it again. A body with no fields changes nothing.\n\n' +
       '**Admin:** any board, with the body of PATCH /billboards/admins/{id} (new admin code should use that route). The approval status is kept unless approvalStatus is sent.\n\n' +
       'Customers get 403.',
@@ -175,6 +182,10 @@ export class MediaPartnerBillboardController {
           availability: 'LATER',
           availableDate: '2027-01-15T00:00:00+01:00',
         },
+      },
+      photos: {
+        summary: 'Keep a photo (as shown) and add a new upload',
+        value: { photos: [PHOTO, NEW_UPLOAD] },
       },
     },
   })
@@ -208,14 +219,18 @@ export class MediaPartnerBillboardController {
   ) {
     if (token?.data?.role === RolesEnum.ADMIN) {
       const dto = await validateAs(UpdateAdminBillboardDto, body);
-      return this.billboardService.updateAdminBillboard(id, dto);
+      return this.billboardService.withReadablePhotos(
+        await this.billboardService.updateAdminBillboard(id, dto),
+      );
     }
     this.requireRole(token, RolesEnum.MEDIA_PARTNER);
     const dto = await validateAs(UpdatePartnerBillboardDto, body);
-    return this.billboardService.updatePartnerBillboard(
-      id,
-      dto,
-      token.identifier,
+    return this.billboardService.withReadablePhotos(
+      await this.billboardService.updatePartnerBillboard(
+        id,
+        dto,
+        token.identifier,
+      ),
     );
   }
 
@@ -251,7 +266,7 @@ export class MediaPartnerBillboardController {
     description:
       "**Media partner:** only boards under their own Partner IDs, in every approval status (Pending, Approved, Declined), so check approvalStatus on each board. partnerId narrows to one of their IDs (their codes are in partnerCodes from GET /media-partners/me/registration); another partner's ID is a 403. A partner with no Partner ID yet gets an empty page.\n\n" +
       '**Admin:** every board in every status; partnerId filters by any Partner ID.\n\n' +
-      'Customers get 403: they search with GET /billboards/search, which shows approved boards only.',
+      'Customers get 403: they search with GET /billboards/search, which shows approved boards only. Photos on every board are signed links that work for 1 hour (the bucket is private); refetch after that rather than caching them.',
   })
   @ApiForbiddenResponse({
     description: `One of:\n- Media partner access required (a customer token)\n- ${CODE_NOT_YOURS} (partnerId is another partner's)`,

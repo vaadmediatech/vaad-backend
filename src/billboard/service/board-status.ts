@@ -3,15 +3,44 @@ import {
   BillBoardStatusEnum,
 } from '../enum/billboard.enum';
 
+/**
+ * Statuses an admin sets on the Boards table that take the board off the
+ * market whatever its availableDate (Billboard.adminStatus).
+ */
+export const HELD_BOARD_STATUSES = [
+  BillBoardStatusEnum.RESERVED,
+  BillBoardStatusEnum.LIVE,
+  BillBoardStatusEnum.UNAVAILABLE,
+];
+
+export type BoardStatusFields = {
+  adminStatus?: string | null;
+  availableDate?: Date | string | null;
+};
+
+/** The admin-set status when it holds the board, else null. */
+export function heldStatus(board: BoardStatusFields) {
+  return (HELD_BOARD_STATUSES as string[]).includes(board.adminStatus ?? '')
+    ? (board.adminStatus as BillBoardStatusEnum)
+    : null;
+}
+
+/**
+ * Reserved, Live or Unavailable when an admin set it; otherwise available
+ * once availableDate has passed, unavailable before.
+ */
 export function getBoardStatus(
-  availableDate: Date | string | null | undefined,
+  board: BoardStatusFields,
   now = new Date(),
 ): BillBoardStatusEnum {
-  if (availableDate == null) {
+  const held = heldStatus(board);
+  if (held) return held;
+
+  if (board.availableDate == null) {
     return BillBoardStatusEnum.UNAVAILABLE;
   }
 
-  return new Date(availableDate).getTime() <= now.getTime()
+  return new Date(board.availableDate).getTime() <= now.getTime()
     ? BillBoardStatusEnum.AVAILABLE
     : BillBoardStatusEnum.UNAVAILABLE;
 }
@@ -40,16 +69,18 @@ export function daysUntil(
  * "Coming soon" boards have Book Now and Add to Cart disabled.
  */
 export function bookingBlockReason(
-  board: { approvalStatus?: string; availableDate?: Date | string | null },
+  board: BoardStatusFields & { approvalStatus?: string },
   now = new Date(),
 ): string | null {
   if (board.approvalStatus !== BillBoardApprovalEnum.Approved) {
     return 'This board is not open for booking';
   }
 
-  if (
-    getBoardStatus(board.availableDate, now) !== BillBoardStatusEnum.AVAILABLE
-  ) {
+  if (heldStatus(board)) {
+    return 'This board is not available for booking';
+  }
+
+  if (getBoardStatus(board, now) !== BillBoardStatusEnum.AVAILABLE) {
     return 'This board is not available yet';
   }
 

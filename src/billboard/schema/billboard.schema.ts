@@ -83,6 +83,17 @@ export class Billboard {
   @Prop({ type: String, enum: Object.values(BillBoardStatusEnum) })
   status?: BillBoardStatusEnum;
 
+  /**
+   * The Status dropdown on the admin Boards table. RESERVED, LIVE and
+   * UNAVAILABLE take the board off the market; unset (Available) means it
+   * follows availableDate. The older status field above is not used.
+   */
+  @Prop({ type: String, enum: Object.values(BillBoardStatusEnum) })
+  adminStatus?: BillBoardStatusEnum;
+
+  @Prop({ type: Date })
+  adminStatusAt?: Date;
+
   @Prop({ type: Boolean, default: false })
   hotDeal!: boolean;
 

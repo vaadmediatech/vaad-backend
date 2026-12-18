@@ -45,7 +45,12 @@ import { Booking } from 'src/order/schema/booking.schema';
 import { Cart } from 'src/order/schema/cart.schema';
 import { Billboard } from '../schema/billboard.schema';
 import { FavoriteBillboard } from '../schema/favorite-billboard.schema';
-import { bookingBlockReason, daysUntil, getBoardStatus } from './board-status';
+import {
+  bookingBlockReason,
+  daysUntil,
+  getBoardStatus,
+  HELD_BOARD_STATUSES,
+} from './board-status';
 import { FavoriteBillboardService } from './favorite-billboard.service';
 
 @Injectable()
@@ -172,14 +177,14 @@ export class BillboardService {
       dimension: 'feet',
       width: dto.width,
       height: dto.height,
-      photos: dto.photos ?? [],
+      photos: this.fileService.toStoredUrls(dto.photos ?? []),
       description: dto.description?.trim(),
     });
 
     await this.recordBoardActivity(
       ActivityTypeEnum.BILLBOARD_ADDED,
       board,
-      getBoardStatus(board.availableDate),
+      getBoardStatus(board),
     );
     return board;
   }
@@ -231,11 +236,37 @@ export class BillboardService {
       set.city = city;
     }
 
+    if (dto.status !== undefined && dto.availability !== undefined) {
+      throw new BadRequestException('Send status or availability, not both');
+    }
+
     if (dto.availability !== undefined) {
       set.availableDate = resolveAvailableDate(
         dto.availability,
         dto.availableDate,
       );
+    }
+
+    // The Status dropdown. Available opens the board from now; the others
+    // hold it whatever its availableDate.
+    const statusBefore = getBoardStatus(board);
+    if (dto.status !== undefined) {
+      const approval = dto.approvalStatus ?? board.approvalStatus;
+      if (approval !== BillBoardApprovalEnum.Approved) {
+        throw new BadRequestException(
+          'Approve this board before changing its status',
+        );
+      }
+      const now = new Date();
+      set.adminStatusAt = now;
+      if (dto.status === BillBoardStatusEnum.AVAILABLE) {
+        unset.adminStatus = 1;
+        if (!board.availableDate || board.availableDate > now) {
+          set.availableDate = now;
+        }
+      } else {
+        set.adminStatus = dto.status;
+      }
     }
 
     if (dto.partnerId !== undefined) {
@@ -262,6 +293,10 @@ export class BillboardService {
       else unset.description = 1;
     }
 
+    if (dto.photos !== undefined) {
+      set.photos = this.fileService.toStoredUrls(dto.photos, board.photos);
+    }
+
     const plainFields = [
       'price',
       'landmark',
@@ -271,7 +306,6 @@ export class BillboardService {
       'width',
       'height',
       'approvalStatus',
-      'photos',
     ] as const;
 
     for (const field of plainFields) {
@@ -294,6 +328,14 @@ export class BillboardService {
         ActivityTypeEnum.BILLBOARD_APPROVAL_CHANGED,
         updated,
         updated.approvalStatus,
+      );
+    }
+    const statusAfter = getBoardStatus(updated);
+    if (dto.status !== undefined && statusAfter !== statusBefore) {
+      await this.recordBoardActivity(
+        ActivityTypeEnum.BILLBOARD_STATUS_CHANGED,
+        updated,
+        statusAfter,
       );
     }
     return updated;
@@ -446,6 +488,18 @@ export class BillboardService {
     return { id: boardId, deleted: true };
   }
 
+  /**
+   * A saved board as create and edit return it, with photos as signed
+   * links (the stored ones answer 403: the bucket is private).
+   */
+  async withReadablePhotos(board: HydratedDocument<Billboard>) {
+    const json = board.toJSON();
+    return {
+      ...json,
+      photos: await this.fileService.toReadableUrls(json.photos),
+    };
+  }
+
   async getOneBillboard(id: string) {
     if (!isValidObjectId(id)) {
       throw new NotFoundException('Billboard not found');
@@ -487,7 +541,7 @@ export class BillboardService {
           ...pricing[index],
           currentPrice: pricing[index].discountedPrice ?? pricing[index].price,
           photos: await this.fileService.toReadableUrls(item.photos),
-          status: getBoardStatus(board.availableDate, now),
+          status: getBoardStatus(board, now),
           availableInDays: daysUntil(board.availableDate, now),
           bookable: reason === null,
           unavailableReason: reason,
@@ -557,15 +611,45 @@ export class BillboardService {
       });
     }
 
+    // As getBoardStatus: available once availableDate has passed, unless
+    // an admin set the board Reserved, Live or Unavailable. $nin and $not
+    // also match boards without the field.
+    const availableNow = {
+      availableDate: { $lte: now },
+      adminStatus: { $nin: HELD_BOARD_STATUSES },
+    };
+    const notYet = {
+      adminStatus: { $nin: HELD_BOARD_STATUSES },
+      availableDate: { $not: { $lte: now } },
+    };
+    const and: Record<string, unknown>[] = [];
+
     // Both or neither ticked means no availability filter.
     const availability = new Set(query.availability ?? []);
     if (availability.size === 1) {
-      filter.availableDate = availability.has(BillBoardStatusEnum.AVAILABLE)
-        ? { $lte: now }
-        : // $not also matches boards with no availableDate, which
-          // getBoardStatus reports as unavailable.
-          { $not: { $lte: now } };
+      and.push(
+        availability.has(BillBoardStatusEnum.AVAILABLE)
+          ? availableNow
+          : { $or: [{ adminStatus: { $in: HELD_BOARD_STATUSES } }, notYet] },
+      );
     }
+
+    // The admin table's All Status dropdown.
+    if (query.status === 'pending') {
+      and.push({ approvalStatus: BillBoardApprovalEnum.PENDING });
+    } else if (query.status) {
+      and.push({ approvalStatus: BillBoardApprovalEnum.Approved });
+      if (query.status === BillBoardStatusEnum.AVAILABLE) {
+        and.push(availableNow);
+      } else if (query.status === BillBoardStatusEnum.UNAVAILABLE) {
+        and.push({
+          $or: [{ adminStatus: BillBoardStatusEnum.UNAVAILABLE }, notYet],
+        });
+      } else {
+        and.push({ adminStatus: query.status });
+      }
+    }
+    if (and.length) filter.$and = and;
 
     if (query.partnerId !== undefined) {
       filter.partnerId = query.partnerId;
@@ -649,7 +733,7 @@ export class BillboardService {
             // Stored photo URLs point at a private bucket; return signed ones.
             photos: await this.fileService.toReadableUrls(item.photos),
             favorite: row.favorite,
-            status: getBoardStatus(row.availableDate, now),
+            status: getBoardStatus(row, now),
             availableInDays: daysUntil(row.availableDate, now),
           };
         }),

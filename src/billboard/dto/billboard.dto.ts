@@ -35,6 +35,17 @@ export const BOARD_AVAILABILITY_FILTERS = [
 export type BoardAvailabilityFilter =
   (typeof BOARD_AVAILABILITY_FILTERS)[number];
 
+/** The admin Boards table's All Status dropdown. */
+export const BOARD_STATUS_FILTERS = [
+  'pending',
+  BillBoardStatusEnum.AVAILABLE,
+  BillBoardStatusEnum.RESERVED,
+  BillBoardStatusEnum.LIVE,
+  BillBoardStatusEnum.UNAVAILABLE,
+] as const;
+
+export type BoardStatusFilter = (typeof BOARD_STATUS_FILTERS)[number];
+
 export enum BillboardAvailability {
   NOW = 'NOW',
   LATER = 'LATER',
@@ -128,7 +139,14 @@ export class CreateAdminBillboardDto {
   @IsMongoId()
   discountId?: string;
 
-  @ApiPropertyOptional({ type: [String] })
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Photo links: fileUrls from POST /files/uploads/many (upload first; show its previewUrls on the form). Saved as plain links; responses return them signed for 1 hour. Signed links sent back are saved as plain links. Links to other sites are kept as sent.',
+    example: [
+      'https://vaad-dev-uploads.s3.eu-north-1.amazonaws.com/image/png/board.png',
+    ],
+  })
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
@@ -209,6 +227,15 @@ export class SearchBillboardFilter {
   @IsArray()
   @IsIn(BOARD_AVAILABILITY_FILTERS, { each: true })
   availability?: BoardAvailabilityFilter[];
+
+  @ApiPropertyOptional({
+    enum: BOARD_STATUS_FILTERS,
+    description:
+      "The All Status dropdown: pending (waiting for approval), or an approved board's status (available, reserved, live, unavailable).",
+  })
+  @IsOptional()
+  @IsIn(BOARD_STATUS_FILTERS)
+  status?: BoardStatusFilter;
 
   @ApiPropertyOptional()
   @IsOptional()
