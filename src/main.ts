@@ -7,6 +7,11 @@ import helmet from 'helmet';
 import { ResponseLoggerInterceptor } from '@app/util/interceptor/response-logger.interceptor';
 import { ConfigService } from '@nestjs/config';
 import cookieParser from 'cookie-parser';
+import { EnvTypeEnum } from '@app/util/env/env.enum';
+import {
+  LOCAL_FRONTEND_ORIGINS,
+  parseCorsOrigins,
+} from '@app/util/general/function/cors-origins.function';
 
 async function bootstrap() {
   // rawBody: the Paystack webhook checks its signature over the exact bytes.
@@ -16,17 +21,25 @@ async function bootstrap() {
   app.set('trust proxy', 'loopback');
   app.use(helmet());
   app.enableShutdownHooks();
+
+  const configService = app.get(ConfigService);
+
+  // CORS_ALLOWED_ORIGINS: comma-separated frontend origins. Outside
+  // production it falls back to the three local frontends when unset.
+  let allowedOrigins = parseCorsOrigins(
+    configService.get<string>('CORS_ALLOWED_ORIGINS'),
+  );
+  if (!allowedOrigins.length) {
+    if (process.env['NODE_ENV'] === EnvTypeEnum.Production) {
+      Logger.warn(
+        'CORS_ALLOWED_ORIGINS is not set: browsers on other origins are blocked',
+      );
+    } else {
+      allowedOrigins = LOCAL_FRONTEND_ORIGINS;
+    }
+  }
   app.enableCors({
-    origin: [
-      'http://localhost:3000', // Local development
-      //   'http://localhost:3001', // Alternative dev port
-      //   'http://localhost:3002',
-      //   'https://vaad-web-new-admin.vercel.app',
-      //   'https://vaad-web-new-media-partner.vercel.app',
-      //   'https://vaad-web-new-user.vercel.app', // Production
-      //   'https://www.vaad.com', // Production with www
-      //   'https://admin.vaad.com', // Admin subdomain,
-    ],
+    origin: allowedOrigins,
     credentials: true,
     exposedHeaders: ['Set-Cookie'],
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
@@ -85,8 +98,6 @@ async function bootstrap() {
   SwaggerModule.setup(documentPath, app, document, {
     swaggerOptions: { persistAuthorization: true },
   });
-
-  const configService = app.get(ConfigService);
 
   const PORT = configService.getOrThrow('PORT');
   await app.listen(PORT);
