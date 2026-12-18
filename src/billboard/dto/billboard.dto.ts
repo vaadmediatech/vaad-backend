@@ -134,7 +134,10 @@ export class CreateAdminBillboardDto {
   @IsPositive()
   height!: number;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    example: '6b17f0943fcafabedd839cb5',
+    description: 'A discount id from the Discounts page, to apply to the board',
+  })
   @IsOptional()
   @IsMongoId()
   discountId?: string;

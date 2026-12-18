@@ -127,7 +127,7 @@ export class UpdateBillboardDTO {
 }
 
 export class LikeBillboardDto {
-  @ApiProperty()
+  @ApiProperty({ example: '6b17e224c627eefe2f48d638', description: 'Board id' })
   @IsString()
   @IsNotEmpty()
   billboardId: string;

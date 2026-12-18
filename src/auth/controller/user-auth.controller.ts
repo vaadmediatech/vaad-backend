@@ -193,7 +193,7 @@ export class AuthController {
       'Logged in. Use data.tokens.accessToken as the Bearer token (the cookies are set too).',
     schema: { example: customerSessionExample },
   })
-  @ApiBadRequest('email must be an email')
+  @ApiBadRequest('email must be a string', 'password must be a string')
   async login(
     @Res() response: Response,
     @Body() { password, email }: LoginDto,
@@ -276,6 +276,7 @@ export class AuthController {
       'Email verified (profile.status ACTIVE) and logged in. Use data.tokens.accessToken as the Bearer token.',
     schema: { example: customerSessionExample },
   })
+  @ApiBadRequest('email must be an email', 'token should not be empty')
   async generateTokens(
     @Res() response: Response,
     @Body() { token, email }: GenerateTokenDto,
@@ -347,6 +348,7 @@ export class AuthController {
     description: 'New tokens',
     schema: { example: customerSessionExample },
   })
+  @ApiBadRequest('refreshToken should not be empty')
   async refreshTokens(
     @Res() response: Response,
     @Body() { refreshToken }: RefreshTokenDto,

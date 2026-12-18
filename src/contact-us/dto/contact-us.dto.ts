@@ -1,23 +1,26 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEmail, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class CreateContactUsDTO {
-  @ApiProperty()
+  @ApiProperty({ example: 'Ada Obi' })
   @IsString()
   @IsNotEmpty()
   name: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: 'ada@example.com' })
   @IsEmail()
   @IsNotEmpty()
   email: string;
 
-  @ApiProperty()
+  @ApiProperty({
+    example: 'I want a quote for 3 boards in Lekki.',
+    description: 'Send it: the message is saved only with one',
+  })
   @IsString()
   @IsOptional()
   message: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ example: '+2348012345678' })
   @IsString()
   @IsOptional()
   phoneNumber: string;

@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsEmail,
   IsNotEmpty,
@@ -8,42 +8,42 @@ import {
 } from 'class-validator';
 
 export class RequestMediaPlanDTO {
-  @ApiProperty()
+  @ApiProperty({ example: 'Ada Obi' })
   @IsString()
   @IsNotEmpty()
   name: string;
 
-  @ApiProperty()
+  @ApiProperty({ example: 'ada@example.com' })
   @IsEmail()
   @IsNotEmpty()
   email: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ example: '+2348012345678' })
   @IsString()
   @IsOptional()
   phoneNumber: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ example: 'Obi Foods' })
   @IsString()
   @IsOptional()
   companyName: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ example: 'Lagos' })
   @IsString()
   @IsOptional()
   location: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ example: 2500000, description: 'In naira' })
   @IsNumber()
   @IsOptional()
   budget: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ example: 'Weekdays, 10am - 12pm' })
   @IsString()
   @IsOptional()
   preferredTimeToCall: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ example: 'LED billboards on Lekki-Epe Expressway' })
   @IsString()
   @IsOptional()
   interest: string;

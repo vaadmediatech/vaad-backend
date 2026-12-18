@@ -192,7 +192,7 @@ export class AdminAuthController {
       'Logged in. Use data.tokens.accessToken as the Bearer token (the cookies are set too).',
     schema: { example: adminSessionExample },
   })
-  @ApiBadRequest('email must be an email')
+  @ApiBadRequest('email must be a string', 'password must be a string')
   async login(
     @Res() response: Response,
     @Body() { password, email }: LoginDto,
@@ -273,6 +273,7 @@ export class AdminAuthController {
       },
     },
   })
+  @ApiBadRequest('email must be an email', 'token should not be empty')
   async generateTokens(
     @Res() response: Response,
     @Body() { token, email }: GenerateTokenDto,
@@ -330,6 +331,7 @@ export class AdminAuthController {
     description: 'New tokens',
     schema: { example: adminSessionExample },
   })
+  @ApiBadRequest('refreshToken should not be empty')
   async refreshTokens(
     @Res() response: Response,
     @Body() { refreshToken }: RefreshTokenDto,

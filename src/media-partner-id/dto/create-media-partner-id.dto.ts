@@ -1,4 +1,4 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   IsEnum,
@@ -14,11 +14,22 @@ import {
 } from 'class-validator';
 
 export class CreateMediaPartnerIdDto {
+  @ApiProperty({
+    example: 'VAAD-MP-0049',
+    maxLength: 64,
+    description: 'The Partner ID; saved in upper case and must be unique',
+  })
   @IsString()
   @Matches(/\S/, { message: 'code must not be blank' })
   @MaxLength(64)
   code!: string;
 
+  @ApiPropertyOptional({
+    example: '6b0d5cf101f96dedc4985bde',
+    nullable: true,
+    description:
+      'Assign it to this media partner now (their _id). Leave out to create it unassigned and assign it later.',
+  })
   @IsOptional()
   @IsMongoId()
   mediaPartnerId?: string | null;
@@ -29,12 +40,23 @@ export class CreateMediaPartnerIdDto {
  * to a partner, or unassigns it when null.
  */
 export class UpdateMediaPartnerIdDto {
+  @ApiPropertyOptional({
+    example: 'VAAD-MP-0050',
+    maxLength: 64,
+    description: "Rename the ID (Edit ID); the ID's boards move with it",
+  })
   @IsOptional()
   @IsString()
   @Matches(/\S/, { message: 'code must not be blank' })
   @MaxLength(64)
   code?: string;
 
+  @ApiPropertyOptional({
+    example: '6b0d5cf101f96dedc4985bde',
+    nullable: true,
+    description:
+      'Assign to this media partner (their _id), or null to unassign',
+  })
   // null is a value here (unassign), so only undefined skips validation.
   @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsMongoId()

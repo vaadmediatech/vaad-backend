@@ -144,6 +144,8 @@ export class BillboardController {
   @Post('favorite')
   @ApiOperation({
     summary: 'Like or unlike a board (toggles)',
+    description:
+      'Signed-in users. Body: billboardId. Adds the board to the user favourites, or removes it if already there. Board lists and details show favorite: true for liked boards when a token is sent. The board id is not checked: an unknown id is still saved.',
   })
   @ApiAuth()
   @ApiCreated('status is like when added, unlike when removed', favoriteExample)

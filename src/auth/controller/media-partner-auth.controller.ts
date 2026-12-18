@@ -227,6 +227,7 @@ export class MediaAuthController {
     description: 'Logged in. Use data.tokens.accessToken as the Bearer token.',
     schema: { example: partnerSessionExample },
   })
+  @ApiBadRequest('email must be a string', 'password must be a string')
   async login(
     @Res() response: Response,
     @Body() { password, email }: LoginDto,
@@ -263,6 +264,7 @@ export class MediaAuthController {
       'Emails a reset link (valid 30 minutes) to {FRONTEND_MEDIA_PARTNER_BASEURL}/auth/reset-password?data=<base64 {token}>. The reset page decodes data and sends the token and the new password to POST /auth/media-partners/reset-password (no login). Always answers { success: true }, so it does not reveal which emails have accounts. Asking again makes the older link stop working. Outside production the response also has token and link, for testing.',
   })
   @ApiOkExamples('Always success', partnerResetSentExamples)
+  @ApiBadRequest('email must be an email')
   async forgetPassword(@Body() { email }: ForgetPasswordDto) {
     const partner = await this.mediaPartnerService
       .findOne({ email })
@@ -310,6 +312,7 @@ export class MediaAuthController {
       'Email verified (profile.status ACTIVE) and logged in. Next: GET /media-partners/me/registration to show the steps.',
     schema: { example: partnerSessionExample },
   })
+  @ApiBadRequest('email must be an email', 'token should not be empty')
   async generateTokens(
     @Res() response: Response,
     @Body() { token, email }: GenerateTokenDto,
@@ -364,6 +367,7 @@ export class MediaAuthController {
     description: 'New tokens',
     schema: { example: partnerSessionExample },
   })
+  @ApiBadRequest('refreshToken should not be empty')
   async refreshTokens(
     @Res() response: Response,
     @Body() { refreshToken }: RefreshTokenDto,

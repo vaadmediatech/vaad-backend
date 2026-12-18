@@ -118,8 +118,7 @@ export class MediaPartnerSingUpDto {
 
 export class RefreshTokenDto {
   @ApiProperty({
-    example:
-      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZGVudGlmaWVyIjoiNjljYWVlZjgzZmQ2MDllYzE0Zjc1YzhjIiwiaWF0IjoxNzc1Mzg5NzM5LCJleHAiOjE3NzU0NzYxMzl9.myE0UmzvpNDwKUsC6Xn5zsyWHrrSCEUUSNqBEE0dL-g',
+    example: '<refreshToken from login>',
     description: 'The JWT token containing user information',
   })
   @IsNotEmpty()
