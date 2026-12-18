@@ -273,8 +273,13 @@ export class AdminBillboardController {
     description:
       'Returns fixed sample numbers, not real counts. Use /billboards/admins/stats.',
   })
+  @ApiAdminOnly()
   @ApiOk('Fixed sample numbers', analyticsExample)
-  billboardAnalytics() {
+  billboardAnalytics(@Token() token: TokenDto) {
+    if (token?.data?.role !== RolesEnum.ADMIN) {
+      throw new ForbiddenException('Admin access required');
+    }
+
     return this.billboardService.analytics();
   }
 
@@ -304,9 +309,14 @@ export class AdminBillboardController {
       'price is the normal price; discountedPrice is what customers pay now. Photos are signed links that work for 1 hour; the Edit Details form can send them back unchanged in photos.',
   })
   @ApiParam({ name: 'id', description: 'Board id' })
-  @ApiOk('Any signed-in user can read this (no admin check)', adminBoardExample)
+  @ApiAdminOnly()
+  @ApiOk('The board', adminBoardExample)
   @ApiNotFound('Billboard not found')
-  async oneBillboard(@Param('id') id: string) {
+  async oneBillboard(@Param('id') id: string, @Token() token: TokenDto) {
+    if (token?.data?.role !== RolesEnum.ADMIN) {
+      throw new ForbiddenException('Admin access required');
+    }
+
     const board = await this.billboardService.getOneBillboard(id);
     return this.toAdminView(board);
   }
