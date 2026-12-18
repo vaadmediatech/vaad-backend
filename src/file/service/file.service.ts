@@ -216,6 +216,29 @@ export class FileService {
     return Promise.all(urls.map((url) => this.toReadableUrl(url)));
   }
 
+  /**
+   * The URLs to save for files in this bucket. A form may send back the
+   * signed links it was shown, which stop working within the hour: each
+   * becomes the record's existing URL for the same object (from
+   * `existing`, so the saved URL does not change), or else the plain
+   * object URL. Other URLs are kept as they are.
+   */
+  toStoredUrls(urls: string[] = [], existing: string[] = []): string[] {
+    const byKey = new Map<string, string>();
+    for (const url of existing) {
+      const key = this.keyFromBucketUrl(url);
+      if (key && !byKey.has(key)) byKey.set(key, url);
+    }
+    return urls.map((url) => {
+      const key = this.keyFromBucketUrl(url);
+      if (!key) return url;
+      const known = byKey.get(key);
+      if (known) return known;
+      const parsed = new URL(url);
+      return `${parsed.origin}${parsed.pathname}`;
+    });
+  }
+
   private async toReadableUrl(url: string): Promise<string> {
     const key = this.keyFromBucketUrl(url);
     if (!key) return url;
@@ -245,9 +268,11 @@ export class FileService {
     const path = parsed.pathname.slice(1);
 
     // Virtual-hosted style, as Upload returns it:
-    // https://<bucket>.s3.<region>.amazonaws.com/<key>
+    // https://<bucket>.s3.<region>.amazonaws.com/<key>, or the older
+    // https://<bucket>.s3-<region>.amazonaws.com/<key>
     if (
-      host.startsWith(`${this.bucketName}.s3.`) &&
+      (host.startsWith(`${this.bucketName}.s3.`) ||
+        host.startsWith(`${this.bucketName}.s3-`)) &&
       host.endsWith('.amazonaws.com')
     ) {
       return path ? decodeURIComponent(path) : null;
