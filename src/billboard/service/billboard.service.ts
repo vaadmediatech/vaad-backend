@@ -239,6 +239,17 @@ export class BillboardService {
     if (dto.status !== undefined && dto.availability !== undefined) {
       throw new BadRequestException('Send status or availability, not both');
     }
+    // Unavailable takes an optional date (the Select available date
+    // dialog); availability LATER takes one too. Nothing else does.
+    if (
+      dto.availableDate !== undefined &&
+      dto.availability === undefined &&
+      dto.status !== BillBoardStatusEnum.UNAVAILABLE
+    ) {
+      throw new BadRequestException(
+        'availableDate goes with status unavailable or availability LATER',
+      );
+    }
 
     if (dto.availability !== undefined) {
       set.availableDate = resolveAvailableDate(
@@ -247,8 +258,9 @@ export class BillboardService {
       );
     }
 
-    // The Status dropdown. Available opens the board from now; the others
-    // hold it whatever its availableDate.
+    // The Status dropdown. Available opens the board from now. Unavailable
+    // with a date: unavailable until then, available again from it on its
+    // own. Otherwise the status holds the board until changed.
     const statusBefore = getBoardStatus(board);
     if (dto.status !== undefined) {
       const approval = dto.approvalStatus ?? board.approvalStatus;
@@ -264,6 +276,15 @@ export class BillboardService {
         if (!board.availableDate || board.availableDate > now) {
           set.availableDate = now;
         }
+      } else if (
+        dto.status === BillBoardStatusEnum.UNAVAILABLE &&
+        dto.availableDate !== undefined
+      ) {
+        unset.adminStatus = 1;
+        set.availableDate = resolveAvailableDate(
+          BillboardAvailability.LATER,
+          dto.availableDate,
+        );
       } else {
         set.adminStatus = dto.status;
       }

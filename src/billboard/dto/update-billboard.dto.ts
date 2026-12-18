@@ -151,7 +151,8 @@ export class UpdateAdminBillboardDto {
   availability?: BillboardAvailability;
 
   @ApiPropertyOptional({
-    description: 'Required for LATER. Send a timestamp with a timezone.',
+    description:
+      'Required for availability LATER; optional with status unavailable (when it becomes available again). A future timestamp with a timezone.',
     example: '2026-12-15T00:00:00+01:00',
   })
   @ValidateIf(
@@ -241,7 +242,7 @@ export class UpdateAdminBillboardDto {
   @ApiPropertyOptional({
     enum: BillBoardStatusEnum,
     description:
-      'The Status dropdown (approved boards only). available opens the board for booking from now; reserved, live and unavailable take it off the market until set back to available. Not together with availability.',
+      'The Status dropdown (approved boards only). available opens the board for booking from now; reserved and live take it off the market until set back to available. unavailable with availableDate (the Select available date dialog) makes it unavailable until that date, then available again on its own; without a date it stays unavailable until changed. Not together with availability.',
   })
   @IsOptional()
   @IsEnum(BillBoardStatusEnum)
