@@ -1,4 +1,13 @@
+import { ADMIN_SECTIONS, AdminSectionEnum } from '../enum/admin-access.enum';
+
 const MEMBER_ID = '6b2c1f0a9e1d4a3b2c1d0e21';
+
+/** Every section with MANAGE, as Super Admins have. */
+const fullAccess = Object.values(AdminSectionEnum).map((section) => ({
+  section,
+  label: ADMIN_SECTIONS[section].label,
+  access: 'MANAGE',
+}));
 const ROLE_ID = '6b2c0a1f9e1d4a3b2c1d0e11';
 
 export const permissionsExample = [
@@ -23,7 +32,7 @@ export const superAdminRoleExample = {
   name: 'Super Admin',
   description: 'Every section, and managing Super Admins',
   builtIn: true,
-  permissions: [{ section: 'DASHBOARD', label: 'Dashboard', access: 'MANAGE' }],
+  permissions: fullAccess,
   memberCount: 1,
   createdAt: null,
   updatedAt: null,
@@ -40,18 +49,10 @@ export const emptyRoleListExample = {
 };
 
 export const roleSectionsExample = {
-  sections: [
-    {
-      value: 'DASHBOARD',
-      label: 'Dashboard',
-      description: 'Summary cards, charts and the Activity History',
-    },
-    {
-      value: 'BOARDS',
-      label: 'Boards',
-      description: 'Boards, Partner IDs and discounts',
-    },
-  ],
+  sections: Object.values(AdminSectionEnum).map((value) => ({
+    value,
+    ...ADMIN_SECTIONS[value],
+  })),
   accessLevels: [
     { value: 'VIEW', label: 'View only' },
     { value: 'MANAGE', label: 'View and manage' },
@@ -200,7 +201,7 @@ export const profileExample = {
     'https://vaad-dev-uploads.s3.eu-west-1.amazonaws.com/images/2f1c9a4e-avatar.jpg?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=<credential>&X-Amz-Expires=3600&X-Amz-Signature=<signature>',
   superAdmin: true,
   role: { roleId: 'super-admin', name: 'Super Admin' },
-  permissions: [{ section: 'DASHBOARD', access: 'MANAGE' }],
+  permissions: fullAccess.map(({ section, access }) => ({ section, access })),
   status: 'ACTIVE',
   lastActive: '2026-12-21T08:00:00.000Z',
 };

@@ -34,12 +34,20 @@ export const ApiAuth = () =>
     }),
   );
 
+/** The 403s every admin route can answer (see AdminAccessGuard). */
+const ADMIN_FORBIDDEN = [
+  'Admin access required: signed in, but not as an admin',
+  'This account has been deactivated: the admin was deactivated after signing in',
+  "Your role does not give access to <section>: a team member whose role lacks this page's section (Super Admins have every section)",
+  'Your role can only view <section>: the role has VIEW, and this route changes something (MANAGE needed)',
+];
+
 /** Needs a token from POST /auth/admins/login. */
 export const ApiAdminAuth = () =>
   applyDecorators(
     ApiAuth(),
     ApiForbiddenResponse({
-      description: 'Signed in, but not as an admin.',
+      description: list(ADMIN_FORBIDDEN),
       schema: errorBody(403, 'Forbidden', 'Admin access required'),
     }),
   );
@@ -47,7 +55,7 @@ export const ApiAdminAuth = () =>
 /** The 403 alone, for admin routes in a controller marked with ApiAuth. */
 export const ApiAdminOnly = () =>
   ApiForbiddenResponse({
-    description: 'Signed in, but not as an admin.',
+    description: list(ADMIN_FORBIDDEN),
     schema: errorBody(403, 'Forbidden', 'Admin access required'),
   });
 
@@ -96,6 +104,13 @@ export const ApiNotFound = (...messages: string[]) =>
   ApiNotFoundResponse({
     description: messages.length > 1 ? list(messages) : messages[0],
     schema: errorBody(404, 'Not Found', messages[0]),
+  });
+
+/** 403 with the route's own cases (replaces the shared admin 403). */
+export const ApiForbidden = (...cases: string[]) =>
+  ApiForbiddenResponse({
+    description: list(cases),
+    schema: errorBody(403, 'Forbidden', cases[0].split(':')[0]),
   });
 
 /** 409, one entry per route like ApiBadRequest. */
