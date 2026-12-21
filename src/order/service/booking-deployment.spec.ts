@@ -13,6 +13,7 @@ import { DeploymentStatusEnum, OrderStatusEnum } from '../enum/order.enum';
 import {
   Booking,
   BookingSchema,
+  recordDeploymentStage,
   startDeploymentOnConfirm,
 } from '../schema/booking.schema';
 import { Order } from '../schema/order.schema';
@@ -197,5 +198,58 @@ describe('OrderService.updateDeploymentStatus', () => {
       service.updateDeploymentStatus('nope', DeploymentStatusEnum.LIVE),
     ).rejects.toThrow(BadRequestException);
     expect(model.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('Booking deployment history', () => {
+  it('dates the stage an update sets', () => {
+    const now = new Date('2026-05-28T09:00:00Z');
+    const update: Record<string, any> = {
+      $set: { deploymentStatus: DeploymentStatusEnum.DISPATCH_TO_SITE },
+    };
+
+    recordDeploymentStage(update, now);
+
+    expect(update.$push).toEqual({
+      deploymentHistory: {
+        status: DeploymentStatusEnum.DISPATCH_TO_SITE,
+        at: now,
+      },
+    });
+  });
+
+  it('dates the first stage when a booking is confirmed', () => {
+    const update: Record<string, any> = {
+      $set: { status: OrderStatusEnum.CONFIRMED },
+    };
+
+    startDeploymentOnConfirm(update);
+    recordDeploymentStage(update);
+
+    expect(update.$push.deploymentHistory.status).toBe(
+      DeploymentStatusEnum.AWAITING_DEPLOYMENT,
+    );
+  });
+
+  it('leaves updates without a stage alone', () => {
+    const update: Record<string, any> = {
+      $set: { status: OrderStatusEnum.CANCELLED },
+      $unset: { deploymentStatus: 1 },
+    };
+
+    recordDeploymentStage(update);
+
+    expect(update.$push).toBeUndefined();
+  });
+
+  it('dates the stage on save', async () => {
+    const booking = new BookingModel({ status: OrderStatusEnum.CONFIRMED });
+    await booking.validate();
+
+    expect(booking.deploymentHistory).toHaveLength(1);
+    expect(booking.deploymentHistory?.[0].status).toBe(
+      DeploymentStatusEnum.AWAITING_DEPLOYMENT,
+    );
+    expect(booking.deploymentHistory?.[0].at).toBeInstanceOf(Date);
   });
 });

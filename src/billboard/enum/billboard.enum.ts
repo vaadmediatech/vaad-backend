@@ -18,7 +18,16 @@ export enum BillBoardIlluminationEnum {
 export enum BillBoardApprovalEnum {
   PENDING = 'Pending',
   Approved = 'Approved',
+  /** Sent back by Review board; the partner's next edit resubmits it. */
+  CHANGES_REQUESTED = 'Changes Requested',
   DECLINED = 'Declined',
+}
+
+/** The three choices in the admin Review board dialog. */
+export enum BoardReviewDecisionEnum {
+  APPROVE = 'APPROVE',
+  REQUEST_CHANGES = 'REQUEST_CHANGES',
+  CANCEL = 'CANCEL',
 }
 
 export enum BillBoardFormatEnum {

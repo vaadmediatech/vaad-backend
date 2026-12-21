@@ -94,6 +94,16 @@ export class Billboard {
   @Prop({ type: Date })
   adminStatusAt?: Date;
 
+  /** The last Review board decision: its note, when, and which admin. */
+  @Prop({ type: String, trim: true })
+  reviewNote?: string;
+
+  @Prop({ type: Date })
+  reviewedAt?: Date;
+
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Admin' })
+  reviewedBy?: Types.ObjectId;
+
   @Prop({ type: Boolean, default: false })
   hotDeal!: boolean;
 

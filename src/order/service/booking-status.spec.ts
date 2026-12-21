@@ -5,7 +5,10 @@ import { Model, Types } from 'mongoose';
 import { ActivityService } from 'src/activity/service/activity.service';
 import { ActivityTypeEnum } from 'src/activity/enum/activity.enum';
 import { BillboardService } from 'src/billboard/service/billboard.service';
-import { OrderStatusEnum } from '../enum/order.enum';
+import {
+  BookingCancellationReasonEnum,
+  OrderStatusEnum,
+} from '../enum/order.enum';
 import { Booking } from '../schema/booking.schema';
 import { Order } from '../schema/order.schema';
 import { CartService } from './cart.service';
@@ -34,16 +37,21 @@ function build(status: OrderStatusEnum | null, confirmed: unknown[] = []) {
     populated: () => boardId,
   };
   const bookings = {
-    findById: jest.fn().mockReturnValue({
-      populate: jest.fn().mockReturnValue({
-        orFail: jest.fn().mockReturnValue({
-          exec: found
-            ? jest.fn().mockResolvedValue(found)
-            : jest
-                .fn()
-                .mockRejectedValue(new NotFoundException('Booking not found')),
+    findById: jest.fn().mockImplementation(() => {
+      const orFail = jest.fn().mockReturnValue({
+        exec: found
+          ? jest.fn().mockResolvedValue(found)
+          : jest
+              .fn()
+              .mockRejectedValue(new NotFoundException('Booking not found')),
+      });
+      return {
+        populate: jest.fn().mockReturnValue({ orFail }),
+        // cancelBooking's status check.
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({ orFail }),
         }),
-      }),
+      };
     }),
     // Confirmed bookings of the board, for the overlap check.
     find: jest.fn().mockReturnValue({
@@ -195,5 +203,75 @@ describe('OrderService.updateBookingStatus', () => {
     await expect(
       service.updateBookingStatus('nope', OrderStatusEnum.CHECKING),
     ).rejects.toThrow(NotFoundException);
+  });
+});
+
+describe('OrderService.cancelBooking', () => {
+  const adminId = '507f1f77bcf86cd799439099';
+
+  it('cancels with the reason, note and admin, and logs it', async () => {
+    const { service, bookings, activity } = build(OrderStatusEnum.CONFIRMED);
+
+    const updated = await service.cancelBooking(
+      bookingId,
+      {
+        reason: BookingCancellationReasonEnum.CUSTOM,
+        note: '  Brand moved the campaign  ',
+      },
+      adminId,
+    );
+
+    expect(updated.status).toBe(OrderStatusEnum.CANCELLED);
+    const [filter, update] = bookings.findOneAndUpdate.mock.calls[0];
+    expect(filter).toEqual({
+      _id: bookingId,
+      status: OrderStatusEnum.CONFIRMED,
+    });
+    expect(update.$set).toEqual({
+      status: OrderStatusEnum.CANCELLED,
+      cancellationReason: BookingCancellationReasonEnum.CUSTOM,
+      cancellationNote: 'Brand moved the campaign',
+      cancelledAt: expect.any(Date),
+      cancelledBy: new Types.ObjectId(adminId),
+    });
+    expect(update.$unset).toEqual({ deploymentStatus: 1 });
+    expect(activity.record).toHaveBeenCalledWith(
+      expect.objectContaining({ type: ActivityTypeEnum.BOOKING_CANCELLED }),
+    );
+  });
+
+  it('leaves the note out when none is sent', async () => {
+    const { service, bookings } = build(OrderStatusEnum.PENDING);
+
+    await service.cancelBooking(bookingId, {
+      reason: BookingCancellationReasonEnum.BOARD_UNAVAILABLE,
+    });
+
+    const [, update] = bookings.findOneAndUpdate.mock.calls[0];
+    expect(update.$set).not.toHaveProperty('cancellationNote');
+    expect(update.$set).not.toHaveProperty('cancelledBy');
+  });
+
+  it('refuses a booking that is already cancelled', async () => {
+    const { service, bookings } = build(OrderStatusEnum.CANCELLED);
+
+    await expect(
+      service.cancelBooking(bookingId, {
+        reason: BookingCancellationReasonEnum.BOOKING_ERROR,
+      }),
+    ).rejects.toThrow('This booking is already cancelled');
+    expect(bookings.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('404s for a missing or malformed id', async () => {
+    const { service } = build(null);
+    const dto = { reason: BookingCancellationReasonEnum.PAYMENT_ISSUE };
+
+    await expect(service.cancelBooking(bookingId, dto)).rejects.toThrow(
+      NotFoundException,
+    );
+    await expect(service.cancelBooking('nope', dto)).rejects.toThrow(
+      NotFoundException,
+    );
   });
 });

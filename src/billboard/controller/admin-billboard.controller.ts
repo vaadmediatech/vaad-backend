@@ -23,6 +23,7 @@ import {
 } from '../dto/billboard.dto';
 import type { HydratedDocument } from 'mongoose';
 import { UpdateAdminBillboardDto } from '../dto/update-billboard.dto';
+import { ReviewBillboardDto } from '../dto/review-billboard.dto';
 import { Billboard } from '../schema/billboard.schema';
 import { getBoardStatus } from '../service/board-status';
 import { BillboardService } from '../service/billboard.service';
@@ -184,6 +185,69 @@ export class AdminBillboardController {
     return this.toAdminView(board);
   }
 
+  @Post('/:id/review')
+  @ApiOperation({
+    summary: 'Review a board (Review board dialog > Done)',
+    description:
+      'For boards with approvalStatus Pending (a media partner added or edited them). Fill the dialog from GET /billboards/admins/{id}. One option is ticked:\n- APPROVE (Approve & publish): approvalStatus Approved, so customers can see and book it. The partner\u2019s registration must be approved first.\n- REQUEST_CHANGES (Request changes): approvalStatus "Changes Requested"; note is required. When the partner edits the board it goes back to Pending for review.\n- CANCEL (Cancel board request): approvalStatus Declined.\n\nThe partner is emailed the decision with the note. Returns the board as GET /billboards/admins/{id} does, with reviewNote, reviewedAt and reviewedBy. Needs Boards MANAGE access; recorded in the activity log.',
+  })
+  @ApiAdminOnly()
+  @ApiParam({ name: 'id', description: 'Board id' })
+  @ApiBody({
+    type: ReviewBillboardDto,
+    examples: {
+      approve: {
+        summary: 'Approve & publish',
+        value: { decision: 'APPROVE' },
+      },
+      changes: {
+        summary: 'Request changes',
+        value: {
+          decision: 'REQUEST_CHANGES',
+          note: 'Please upload a daytime photo that shows the full structure.',
+        },
+      },
+      cancel: {
+        summary: 'Cancel board request',
+        value: { decision: 'CANCEL', note: 'This location is already listed.' },
+      },
+    },
+  })
+  @ApiOk('The board after the review', {
+    ...adminBoardExample,
+    approvalStatus: 'Approved',
+    reviewNote: 'Looks good',
+    reviewedAt: '2026-12-21T10:00:00.000Z',
+    reviewedBy: '6b0f1c2a9d3e4f5a6b7c8d9e',
+  })
+  @ApiBadRequest(
+    'Add a note telling the partner what to change',
+    "Approve this media partner's registration before approving their boards",
+    'decision must be one of the following values: APPROVE, REQUEST_CHANGES, CANCEL',
+  )
+  @ApiNotFound('Billboard not found')
+  @ApiConflict(
+    'This board is not waiting for review (it is Approved)',
+    'This board was just reviewed by someone else. Reload and try again',
+  )
+  async reviewBillboard(
+    @Token() token: TokenDto,
+    @Param('id') id: string,
+    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    payload: ReviewBillboardDto,
+  ) {
+    if (token?.data?.role !== RolesEnum.ADMIN) {
+      throw new ForbiddenException('Admin access required');
+    }
+
+    const board = await this.billboardService.reviewBillboard(
+      id,
+      payload,
+      token?.identifier,
+    );
+    return this.toAdminView(board);
+  }
+
   @Delete('/:id')
   @ApiOperation({
     summary: 'Delete a board',
@@ -309,7 +373,7 @@ export class AdminBillboardController {
   @ApiOperation({
     summary: 'One board, for the details page and Edit Details form',
     description:
-      'price is the normal price; discountedPrice is what customers pay now. Photos are signed links that work for 1 hour; the Edit Details form can send them back unchanged in photos.',
+      'price is the normal price; discountedPrice is what customers pay now. partnerId is the Media Partner ID; mediaPartnerId is the account _id of the partner it is assigned to (null if unassigned), for the link to GET /media-partners/admins/{id}/registration. After a Review board decision, reviewNote, reviewedAt and reviewedBy are set. Photos are signed links that work for 1 hour; the Edit Details form can send them back unchanged in photos.',
   })
   @ApiParam({ name: 'id', description: 'Board id' })
   @ApiAdminOnly()
@@ -329,11 +393,16 @@ export class AdminBillboardController {
     const json = board.toJSON();
     // `price` stays the normal price, so the Edit Details form saves it back
     // unchanged; discountedPrice is what customers pay right now.
-    const [pricing] = await this.discountService.priceBoards([board]);
+    const [[pricing], partner] = await Promise.all([
+      this.discountService.priceBoards([board]),
+      this.billboardService.partnerOfBoard(board),
+    ]);
 
     return {
       ...json,
       ...pricing,
+      // The partner's account _id, for the Media Partner ID link.
+      mediaPartnerId: partner?._id ?? null,
       // Stored photo URLs point at a private bucket; return signed ones.
       photos: await this.fileService.toReadableUrls(json.photos),
       status: getBoardStatus(board),

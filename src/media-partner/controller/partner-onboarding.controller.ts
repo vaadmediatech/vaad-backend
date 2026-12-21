@@ -219,7 +219,7 @@ export class PartnerOnboardingController {
   @ApiOperation({
     summary: 'Review Application and the partner Details page',
     description:
-      'Admin only. Business Information (status, Partner ID, agency name, business type, address), contacts, Billboard Locations and Business Documents, with links that work for 1 hour.\n\n- status: ACTIVE, PENDING, INCOMPLETE, DECLINED or SUSPENDED (the badge; Verified on the details page is verificationStatus APPROVED).\n- partnerCode: the Media Partner ID; null before approval, when nextPartnerCode shows the one approval will make (Generated automatically upon approval).\n- business.documents.<doc>.review: { status PENDING/APPROVED/REJECTED, reasonLabel, message }; message is the red Reason line.\n- canApprove: enables Approve & Activate Partner (every document approved). canDecline: Decline application. canReviewDocuments: the document dialog\u2019s Approve/Reject.\n- canSuspend / canReactivate: the Manage menu. boardCount and GET /media-partners/admins/{id}/boards: Associated boards.',
+      'Admin only. Business Information (status, Partner ID, agency name, business type, address), contacts, Billboard Locations and Business Documents, with links that work for 1 hour.\n\n- status: ACTIVE, PENDING, INCOMPLETE, DECLINED or SUSPENDED (the badge; Verified on the details page is verificationStatus APPROVED).\n- partnerCode: the Media Partner ID; null until an admin creates one for the partner on the Partner IDs page (POST /media-partner-ids/admins with mediaPartnerId). IDs are never made automatically.\n- business.documents.<doc>.review: { status PENDING/APPROVED/REJECTED, reasonLabel, message }; message is the red Reason line.\n- canApprove: enables Approve & Activate Partner (every document approved). canDecline: Decline application. canReviewDocuments: the document dialog\u2019s Approve/Reject.\n- canSuspend / canReactivate: the Manage menu. boardCount and GET /media-partners/admins/{id}/boards: Associated boards.',
   })
   @ApiAdminOnly()
   @ApiParam({ name: 'id', description: 'Partner id' })
@@ -271,7 +271,7 @@ export class PartnerOnboardingController {
   @ApiOperation({
     summary: 'Approve & Activate Partner, or Decline application',
     description:
-      'Admin only, for registrations under review (PENDING).\n\n- APPROVED needs every document approved first (canApprove). It gives the partner a Media Partner ID (MP-VAAD-001, ...) if they have none, and lets their boards be approved and listed.\n- REJECTED: the rejected documents and their reasons are emailed to the partner, with note if given. note is needed only when no document is rejected. They can fix and submit again.\n\nThe partner gets an email either way.',
+      'Admin only, for registrations under review (PENDING).\n\n- APPROVED needs every document approved first (canApprove). It lets their boards be approved and listed. No Media Partner ID is made: create one by hand (POST /media-partner-ids/admins with this partner as mediaPartnerId) before they can add boards.\n- REJECTED: the rejected documents and their reasons are emailed to the partner, with note if given. note is needed only when no document is rejected. They can fix and submit again.\n\nThe partner gets an email either way.',
   })
   @ApiAdminOnly()
   @ApiParam({ name: 'id', description: 'Partner id' })

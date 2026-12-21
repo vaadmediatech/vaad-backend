@@ -9,6 +9,47 @@ const PHOTO =
 const ARTWORK =
   'https://vaad-dev-uploads.s3.eu-north-1.amazonaws.com/application/pdf/artwork.pdf?X-Amz-Expires=3600&X-Amz-Signature=...';
 
+/** The tracker at Installation Ongoing, as in the design. */
+export const deploymentTrackerExample = {
+  available: true,
+  currentStatus: 'INSTALLATION_ONGOING',
+  stages: [
+    {
+      status: 'AWAITING_DEPLOYMENT',
+      label: 'Production Ongoing',
+      state: 'COMPLETED',
+      date: '2026-05-28T09:00:00.000Z',
+      action: null,
+      nextStatus: null,
+      blockedReason: null,
+    },
+    {
+      status: 'DISPATCH_TO_SITE',
+      label: 'Dispatch to site',
+      state: 'COMPLETED',
+      date: '2026-05-28T13:00:00.000Z',
+      action: null,
+      nextStatus: null,
+      blockedReason: null,
+    },
+    {
+      status: 'INSTALLATION_ONGOING',
+      label: 'Installation Ongoing',
+      state: 'CURRENT',
+      date: '2026-05-28T16:30:00.000Z',
+      action: 'COMPLETE',
+      nextStatus: 'LIVE',
+      blockedReason: null,
+    },
+  ],
+};
+
+export const deploymentCompleteExample = {
+  bookingId: '6b1ff929c31d9f73b950d7d2',
+  deploymentStatus: 'INSTALLATION_ONGOING',
+  deploymentTracker: deploymentTrackerExample,
+};
+
 export const cartItemExample = {
   _id: '6b1fe957c9fe49fd92db7f55',
   userId: '6b0d5cf101f96dedc4985bdd',
@@ -222,6 +263,7 @@ export const bookingDetailsExample = {
     location: 'Allen Avenue, Ikeja, Lagos',
     city: 'Ikeja',
     partnerId: 'VAAD-MP-0049',
+    mediaPartnerId: '6b0d5cf101f96dedc4985bde',
     price: 250000,
     photos: [PHOTO],
   },
@@ -248,6 +290,14 @@ export const bookingDetailsExample = {
         bookingStatus: 'PENDING',
       },
     ],
+  },
+  cancellation: null,
+  deploymentTracker: { available: false, currentStatus: null, stages: [] },
+  payment: {
+    status: 'PAID',
+    method: 'CARD',
+    transactionId: 'TXN-12345678',
+    paidAt: '2026-12-14T14:20:05.000Z',
   },
 };
 
@@ -301,6 +351,7 @@ export const campaignReportExample = {
     boardType: 'Static Billboard - 98 Sheet',
     boardLocation: 'Allen Avenue, Ikeja, Lagos',
     partnerId: 'VAAD-MP-0049',
+    mediaPartnerId: '6b0d5cf101f96dedc4985bde',
   },
   nextAction: 'GO_LIVE',
   canGoLive: true,

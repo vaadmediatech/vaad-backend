@@ -8,6 +8,13 @@ import {
 import { BookingPeriodEnum, OrderStatusEnum } from '../enum/order.enum';
 import { PaymentStatusEnum } from '../enum/payment.enum';
 import { Booking } from '../schema/booking.schema';
+import { CampaignImage } from '../schema/campaign-image.schema';
+import { PartnerLinkService } from './partner-link.service';
+import {
+  PaymentMethodEnum,
+  TransactionStatusEnum,
+} from 'src/transaction/enum/transaction.enum';
+import { Transaction } from 'src/transaction/schema/transaction.schema';
 import {
   AdminBookingService,
   boardSize,
@@ -32,11 +39,24 @@ function build() {
       Promise.resolve(urls.map((url) => `${url}?signed`)),
     ),
   };
+  const transactions = {
+    find: jest.fn(() => ({
+      select: () => ({ sort: () => ({ lean: () => exec([]) }) }),
+    })),
+  };
+  const partnerLinks = {
+    accountIdOf: jest.fn().mockResolvedValue(null),
+  };
   const service = new AdminBookingService(
     bookings as unknown as Model<Booking>,
     files as unknown as FileService,
+    transactions as unknown as Model<Transaction>,
+    {
+      exists: () => ({ exec: jest.fn().mockResolvedValue(null) }),
+    } as unknown as Model<CampaignImage>,
+    partnerLinks as unknown as PartnerLinkService,
   );
-  return { service, bookings, files };
+  return { service, bookings, files, transactions, partnerLinks };
 }
 
 describe('table helpers', () => {
@@ -279,6 +299,8 @@ describe('AdminBookingService.getOne', () => {
 
     expect(booking.customer?.name).toBe('Sarah Smith');
     expect(booking.board?.location).toBe('Lagos, Nigeria');
+    // No Media Partner ID on this board: nothing to link to.
+    expect(booking.board?.mediaPartnerId).toBeNull();
     expect(booking.board?.photos).toEqual(['https://bucket/photo.png?signed']);
     expect(booking.order?.documents).toEqual(['https://bucket/art.pdf?signed']);
     expect(booking.order?.paymentStatus).toBe(
@@ -288,6 +310,60 @@ describe('AdminBookingService.getOne', () => {
       expect.objectContaining({ reference: 'ORD-2' }),
     ]);
     expect(bookings.find.mock.calls[0][0].order).toBe(orderId.toString());
+    expect(booking.cancellation).toBeNull();
+    // A PENDING booking: the tracker's empty state.
+    expect(booking.deploymentTracker.available).toBe(false);
+    expect(booking.payment).toEqual({
+      status: BookingPaymentStatusEnum.AWAITING_PAYMENT,
+      method: null,
+      transactionId: null,
+      paidAt: null,
+    });
+  });
+
+  it('shows the paid transaction as Payment Method and Transaction ID', async () => {
+    const { service, bookings, transactions } = build();
+    const paidAt = new Date('2026-12-10T10:00:00Z');
+    bookings.findById.mockReturnValue({
+      populate: jest.fn().mockReturnThis(),
+      lean: () =>
+        exec({
+          _id: new Types.ObjectId(),
+          reference: 'ORD-1',
+          order: {
+            _id: new Types.ObjectId(),
+            status: PaymentStatusEnum.COMPLETED,
+          },
+        }),
+    });
+    bookings.find.mockReturnValue({
+      select: () => ({ lean: () => exec([]) }),
+    });
+    transactions.find.mockReturnValue({
+      select: () => ({
+        sort: () => ({
+          lean: () =>
+            exec([
+              { reference: 'TXN-2', status: TransactionStatusEnum.FAILED },
+              {
+                reference: 'TXN-1',
+                status: TransactionStatusEnum.PAID,
+                method: PaymentMethodEnum.CARD,
+                paidAt,
+              },
+            ]),
+        }),
+      }),
+    });
+
+    const booking = await service.getOne(String(new Types.ObjectId()), now);
+
+    expect(booking.payment).toEqual({
+      status: BookingPaymentStatusEnum.PAID,
+      method: PaymentMethodEnum.CARD,
+      transactionId: 'TXN-1',
+      paidAt,
+    });
   });
 
   it('404s for a missing or malformed id', async () => {

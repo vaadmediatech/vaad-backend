@@ -116,7 +116,6 @@ const admin = {
   email: 'john@skylinemedia.com',
   partnerCode: null,
   partnerCodes: [],
-  nextPartnerCode: 'MP-VAAD-001',
   accountStatus: 'ACTIVE',
   status: 'PENDING',
   suspension: null,
@@ -227,7 +226,6 @@ export const onboardingExamples = {
       ...submitted,
       partnerCode: 'MP-VAAD-001',
       partnerCodes: ['MP-VAAD-001'],
-      nextPartnerCode: null,
       status: 'ACTIVE',
       canApprove: false,
       canDecline: false,
@@ -297,7 +295,6 @@ export const onboardingExamples = {
       ...submitted,
       partnerCode: 'MP-VAAD-001',
       partnerCodes: ['MP-VAAD-001'],
-      nextPartnerCode: null,
       accountStatus: 'SUSPENDED',
       status: 'SUSPENDED',
       suspension: {

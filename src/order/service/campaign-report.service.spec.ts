@@ -13,6 +13,7 @@ import {
   nextActionOf,
 } from './campaign-report.service';
 import { OrderService } from './order.service';
+import { PartnerLinkService } from './partner-link.service';
 
 jest.mock('./order.service', () => ({ OrderService: class {} }));
 
@@ -21,6 +22,7 @@ const STORED = 'https://bucket.s3.eu-north-1.amazonaws.com/image/png/a.png';
 
 const bookingId = new Types.ObjectId().toString();
 const boardId = new Types.ObjectId();
+const partnerAccountId = new Types.ObjectId();
 
 function bookingRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -86,11 +88,15 @@ function build({
   const orderService = {
     updateDeploymentStatus: jest.fn().mockResolvedValue({ ok: true }),
   };
+  const partnerLinks = {
+    accountIdOf: jest.fn().mockResolvedValue(partnerAccountId),
+  };
   const service = new CampaignReportService(
     bookings as unknown as Model<Booking>,
     imagesModel as unknown as Model<CampaignImage>,
     fileService as unknown as FileService,
     orderService as unknown as OrderService,
+    partnerLinks as unknown as PartnerLinkService,
   );
   return { service, bookings, imagesModel, fileService, orderService };
 }
@@ -130,6 +136,7 @@ describe('CampaignReportService.getReport', () => {
       boardType: 'Static Billboard - 98 Sheet',
       boardLocation: 'Allen Avenue, Ikeja, Lagos',
       partnerId: 'VAAD-MP-0049',
+      mediaPartnerId: partnerAccountId,
       campaignStatus: DeploymentStatusEnum.AWAITING_DEPLOYMENT,
     });
     expect(report.campaign.bookingPeriod.endDate).toEqual(
@@ -283,6 +290,7 @@ describe('CampaignReportService.updateDeploymentStatus', () => {
     expect(orderService.updateDeploymentStatus).toHaveBeenCalledWith(
       bookingId,
       DeploymentStatusEnum.LIVE,
+      undefined,
     );
   });
 
@@ -305,5 +313,97 @@ describe('CampaignReportService.updateDeploymentStatus', () => {
 
     expect(imagesModel.exists).not.toHaveBeenCalled();
     expect(orderService.updateDeploymentStatus).toHaveBeenCalled();
+  });
+});
+
+describe('CampaignReportService.completeStage', () => {
+  it('moves the campaign one stage on, only from where it is', async () => {
+    const { service, orderService } = build({
+      booking: bookingRow({
+        deploymentStatus: DeploymentStatusEnum.DISPATCH_TO_SITE,
+      }),
+    });
+    orderService.updateDeploymentStatus.mockResolvedValue({
+      _id: new Types.ObjectId(bookingId),
+      status: OrderStatusEnum.CONFIRMED,
+      deploymentStatus: DeploymentStatusEnum.INSTALLATION_ONGOING,
+      deploymentHistory: [],
+    });
+
+    const result = await service.completeStage(bookingId);
+
+    expect(orderService.updateDeploymentStatus).toHaveBeenCalledWith(
+      bookingId,
+      DeploymentStatusEnum.INSTALLATION_ONGOING,
+      DeploymentStatusEnum.DISPATCH_TO_SITE,
+    );
+    expect(result.deploymentStatus).toBe(
+      DeploymentStatusEnum.INSTALLATION_ONGOING,
+    );
+    expect(result.deploymentTracker.stages).toHaveLength(3);
+  });
+
+  it('needs a campaign image to go Live', async () => {
+    const { service, orderService } = build({
+      booking: bookingRow({
+        deploymentStatus: DeploymentStatusEnum.INSTALLATION_ONGOING,
+      }),
+    });
+
+    await expect(service.completeStage(bookingId)).rejects.toThrow(
+      'Add at least one campaign image before going live',
+    );
+    expect(orderService.updateDeploymentStatus).not.toHaveBeenCalled();
+  });
+
+  it('moves Live to Monitoring, then Monitoring to Expired', async () => {
+    for (const [from, to] of [
+      [DeploymentStatusEnum.LIVE, DeploymentStatusEnum.MONITORING],
+      [DeploymentStatusEnum.MONITORING, DeploymentStatusEnum.COMPLETED],
+    ]) {
+      const { service, orderService } = build({
+        booking: bookingRow({ deploymentStatus: from }),
+      });
+      orderService.updateDeploymentStatus.mockResolvedValue({
+        _id: new Types.ObjectId(bookingId),
+        status: OrderStatusEnum.CONFIRMED,
+        deploymentStatus: to,
+      });
+
+      await service.completeStage(bookingId);
+
+      expect(orderService.updateDeploymentStatus).toHaveBeenCalledWith(
+        bookingId,
+        to,
+        from,
+      );
+    }
+  });
+
+  it('refuses an expired campaign and an unconfirmed booking', async () => {
+    const expired = build({
+      booking: bookingRow({
+        deploymentStatus: DeploymentStatusEnum.COMPLETED,
+      }),
+    });
+    await expect(expired.service.completeStage(bookingId)).rejects.toThrow(
+      'This campaign has already expired',
+    );
+
+    const pending = build({
+      booking: bookingRow({
+        status: OrderStatusEnum.PENDING,
+        deploymentStatus: undefined,
+      }),
+    });
+    await expect(pending.service.completeStage(bookingId)).rejects.toThrow(
+      'Only confirmed bookings can be deployed',
+    );
+  });
+
+  it('shows Complete on the report at Monitoring too', () => {
+    expect(
+      nextActionOf(OrderStatusEnum.CONFIRMED, DeploymentStatusEnum.MONITORING),
+    ).toBe(CampaignNextActionEnum.COMPLETE);
   });
 });

@@ -267,7 +267,7 @@ export class MediaPartnerBillboardController {
   @ApiOperation({
     summary: "Search boards (a partner's own, or all for admins)",
     description:
-      "**Media partner:** only boards under their own Partner IDs, in every approval status (Pending, Approved, Declined), so check approvalStatus on each board. partnerId narrows to one of their IDs (their codes are in partnerCodes from GET /media-partners/me/registration); another partner's ID is a 403. A partner with no Partner ID yet gets an empty page.\n\n" +
+      "**Media partner:** only boards under their own Partner IDs, in every approval status (Pending, Approved, Changes Requested, Declined), so check approvalStatus on each board. After an admin reviews a board, reviewNote holds their note and reviewedAt the time: show it on Changes Requested (edit the board to send it back for review) and Declined boards. partnerId narrows to one of their IDs (their codes are in partnerCodes from GET /media-partners/me/registration); another partner's ID is a 403. A partner with no Partner ID yet gets an empty page.\n\n" +
       '**Admin:** every board in every status; partnerId filters by any Partner ID.\n\n' +
       'Customers get 403: they search with GET /billboards/search, which shows approved boards only. Photos on every board are signed links that work for 1 hour (the bucket is private); refetch after that rather than caching them.',
   })

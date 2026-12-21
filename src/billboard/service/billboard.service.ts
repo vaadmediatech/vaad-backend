@@ -3,9 +3,15 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
 import { InjectModel } from '@nestjs/mongoose';
+import { boardReviewTemplate } from 'src/notification/templates/account-emails';
+import { ReviewBillboardDto } from '../dto/review-billboard.dto';
 import { HydratedDocument, isValidObjectId, Model, Types } from 'mongoose';
 import { BoardWatch } from 'src/watch-board/schema/board-watch.schema';
 import { FileService } from 'src/file/service/file.service';
@@ -39,6 +45,7 @@ import {
   BillboardLandmark,
   BillboardPrintProductType,
   BillboardServiceCategory,
+  BoardReviewDecisionEnum,
 } from '../enum/billboard.enum';
 import { OPEN_BOOKING_STATUSES } from 'src/order/enum/order.enum';
 import { Booking } from 'src/order/schema/booking.schema';
@@ -71,7 +78,11 @@ export class BillboardService {
     private readonly discountService: DiscountService,
     private readonly fileService: FileService,
     private readonly activityService: ActivityService,
+    private readonly configService: ConfigService,
+    @InjectQueue('EMAIL_QUEUE') private readonly emailQueue: Queue,
   ) {}
+
+  private readonly logger = new Logger(BillboardService.name);
 
   /** Adds a board event to the admin Activity History. */
   private recordBoardActivity(
@@ -363,6 +374,117 @@ export class BillboardService {
   }
 
   /**
+   * The admin Review board dialog, for boards waiting for review (Pending).
+   * APPROVE lists the board (its partner must be verified), REQUEST_CHANGES
+   * sends it back to the partner (their next edit makes it Pending again),
+   * CANCEL declines it. The partner is emailed the decision and the note.
+   */
+  async reviewBillboard(id: string, dto: ReviewBillboardDto, adminId?: string) {
+    const board = await this.getOneBillboard(id);
+    if (board.approvalStatus !== BillBoardApprovalEnum.PENDING) {
+      throw new ConflictException(
+        `This board is not waiting for review (it is ${board.approvalStatus})`,
+      );
+    }
+
+    const approvalStatus = {
+      [BoardReviewDecisionEnum.APPROVE]: BillBoardApprovalEnum.Approved,
+      [BoardReviewDecisionEnum.REQUEST_CHANGES]:
+        BillBoardApprovalEnum.CHANGES_REQUESTED,
+      [BoardReviewDecisionEnum.CANCEL]: BillBoardApprovalEnum.DECLINED,
+    }[dto.decision];
+
+    if (
+      approvalStatus === BillBoardApprovalEnum.Approved &&
+      !(await this.mediaPartnerIdService.isPartnerVerified(board.partnerId))
+    ) {
+      throw new BadRequestException(
+        "Approve this media partner's registration before approving their boards",
+      );
+    }
+
+    const note = dto.note?.trim();
+    const set: Partial<Billboard> = { approvalStatus, reviewedAt: new Date() };
+    const unset: Record<string, 1> = {};
+    if (note) set.reviewNote = note;
+    else unset.reviewNote = 1;
+    if (adminId && Types.ObjectId.isValid(adminId)) {
+      set.reviewedBy = new Types.ObjectId(adminId);
+    }
+
+    // Only while still Pending, so two admins can't both review it.
+    const updated = await this.BillBoardModel.findOneAndUpdate(
+      { _id: board._id, approvalStatus: BillBoardApprovalEnum.PENDING },
+      { $set: set, $unset: unset },
+      { returnDocument: 'after' },
+    );
+    if (!updated) {
+      throw new ConflictException(
+        'This board was just reviewed by someone else. Reload and try again',
+      );
+    }
+
+    await this.activityService.record({
+      type: ActivityTypeEnum.BILLBOARD_APPROVAL_CHANGED,
+      description: updated.productType || updated.mediaType || 'Billboard',
+      subDescription:
+        [updated.city, updated.state].filter(Boolean).join(', ') || undefined,
+      status: approvalStatus,
+      entityType: ActivityEntityEnum.BILLBOARD,
+      entityId: updated._id,
+      ...(set.reviewedBy ? { actor: set.reviewedBy } : {}),
+    });
+    await this.emailReviewDecision(updated, dto.decision, note);
+    return updated;
+  }
+
+  private async emailReviewDecision(
+    board: HydratedDocument<Billboard>,
+    decision: BoardReviewDecisionEnum,
+    note?: string,
+  ) {
+    try {
+      const partner = await this.mediaPartnerIdService.partnerOfCode(
+        board.partnerId,
+      );
+      if (!partner?.email) return;
+
+      const base = this.configService.get<string>(
+        'FRONTEND_MEDIA_PARTNER_BASEURL',
+        '',
+      );
+      const name = [board.productType, board.locationAddress || board.city]
+        .filter(Boolean)
+        .join(', ');
+      const kind = {
+        [BoardReviewDecisionEnum.APPROVE]: 'approved',
+        [BoardReviewDecisionEnum.REQUEST_CHANGES]: 'changes',
+        [BoardReviewDecisionEnum.CANCEL]: 'cancelled',
+      }[decision] as 'approved' | 'changes' | 'cancelled';
+      const subject = {
+        approved: 'Your VAAD billboard is approved',
+        changes: 'Your VAAD billboard needs changes',
+        cancelled: 'Your VAAD billboard request was cancelled',
+      }[kind];
+
+      await this.emailQueue.add('send-email', {
+        email: partner.email,
+        subject,
+        template: boardReviewTemplate({
+          name: partner.fullName || partner.businessName || '',
+          board: name || 'listing',
+          decision: kind,
+          note,
+          link: `${base}/dashboard`,
+        }),
+      });
+    } catch (error) {
+      // The decision is saved; a failed email must not undo it.
+      this.logger.error(`Could not queue the review email: ${String(error)}`);
+    }
+  }
+
+  /**
    * A media partner editing their own board. The board must use a code
    * assigned to them, a new partnerId must be theirs too, and any change
    * sends the board back to Pending for an admin to review again.
@@ -412,6 +534,11 @@ export class BillboardService {
       )
       .exec()
       .catch(() => undefined);
+  }
+
+  /** The partner account the board's Media Partner ID is assigned to. */
+  partnerOfBoard(board: { partnerId?: string | null }) {
+    return this.mediaPartnerIdService.partnerOfCode(board.partnerId);
   }
 
   /** The codes assigned to a partner account. */

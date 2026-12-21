@@ -3,15 +3,28 @@ import { InjectModel } from '@nestjs/mongoose';
 import { DateTime } from 'luxon';
 import { Model, PipelineStage, Types } from 'mongoose';
 import { FileService } from 'src/file/service/file.service';
+import { TransactionStatusEnum } from 'src/transaction/enum/transaction.enum';
+import { Transaction } from 'src/transaction/schema/transaction.schema';
 import {
   AdminBookingFilterDto,
   BookingPaymentStatusEnum,
   BookingTabEnum,
 } from '../dto/admin-booking.dto';
-import { BookingPeriodEnum, OrderStatusEnum } from '../enum/order.enum';
+import {
+  BOOKING_CANCELLATION_REASON_LABELS,
+  BookingPeriodEnum,
+  DeploymentStatusEnum,
+  OrderStatusEnum,
+} from '../enum/order.enum';
 import { PaymentStatusEnum } from '../enum/payment.enum';
 import { Booking } from '../schema/booking.schema';
+import {
+  CampaignImage,
+  CampaignImageSourceEnum,
+} from '../schema/campaign-image.schema';
 import { endDateOf, lagosDay, placeOf, TIME_ZONE } from './booking-pricing';
+import { deploymentTrackerOf } from './deployment-tracker';
+import { PartnerLinkService } from './partner-link.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -91,6 +104,11 @@ export class AdminBookingService {
   constructor(
     @InjectModel(Booking.name) private readonly bookings: Model<Booking>,
     private readonly fileService: FileService,
+    @InjectModel(Transaction.name)
+    private readonly transactions: Model<Transaction>,
+    @InjectModel(CampaignImage.name)
+    private readonly images: Model<CampaignImage>,
+    private readonly partnerLinks: PartnerLinkService,
   ) {}
 
   /**
@@ -337,13 +355,38 @@ export class AdminBookingService {
     }
 
     const { user, billboard: board, order } = booking;
-    const otherBookings = order
-      ? await this.bookings
-          .find({ order: order._id.toString(), _id: { $ne: booking._id } })
-          .select('reference status')
-          .lean()
-          .exec()
-      : [];
+    const [otherBookings, transactions] = order
+      ? await Promise.all([
+          this.bookings
+            .find({ order: order._id.toString(), _id: { $ne: booking._id } })
+            .select('reference status')
+            .lean()
+            .exec(),
+          // Newest first; the paid attempt wins over later failed ones.
+          this.transactions
+            .find({ order: order._id })
+            .select('reference method status paidAt')
+            .sort({ createdAt: -1 })
+            .lean()
+            .exec(),
+        ])
+      : [[], []];
+    const transaction =
+      transactions.find((t) => t.status === TransactionStatusEnum.PAID) ??
+      transactions[0];
+    // Only the step into Live needs an image, so only check then.
+    const hasCampaignImage =
+      booking.status === OrderStatusEnum.CONFIRMED &&
+      booking.deploymentStatus === DeploymentStatusEnum.INSTALLATION_ONGOING
+        ? Boolean(
+            await this.images
+              .exists({
+                booking: booking._id,
+                source: CampaignImageSourceEnum.ADMIN,
+              })
+              .exec(),
+          )
+        : false;
 
     return {
       bookingId: booking._id,
@@ -379,6 +422,10 @@ export class AdminBookingService {
             location: placeOf(board.locationAddress, board.state),
             city: board.city ?? null,
             partnerId: board.partnerId ?? null,
+            // The partner's account _id, for the Media Partner ID link.
+            mediaPartnerId: await this.partnerLinks.accountIdOf(
+              board.partnerId,
+            ),
             price: board.price ?? null,
             photos: await this.fileService.toReadableUrls(board.photos ?? []),
           }
@@ -409,6 +456,27 @@ export class AdminBookingService {
             })),
           }
         : null,
+      deploymentTracker: deploymentTrackerOf(booking, hasCampaignImage),
+      // Set once the booking is cancelled through Cancel Booking.
+      cancellation: booking.cancelledAt
+        ? {
+            reason: booking.cancellationReason ?? null,
+            label: booking.cancellationReason
+              ? BOOKING_CANCELLATION_REASON_LABELS[booking.cancellationReason]
+              : null,
+            note: booking.cancellationNote ?? null,
+            cancelledAt: booking.cancelledAt,
+            cancelledBy: booking.cancelledBy ?? null,
+          }
+        : null,
+      // The Payment Information card. method and transactionId are null
+      // until the customer opens a Paystack payment link.
+      payment: {
+        status: order ? paymentStatusOf(order.status) : null,
+        method: transaction?.method ?? null,
+        transactionId: transaction?.reference ?? null,
+        paidAt: transaction?.paidAt ?? null,
+      },
     };
   }
 }

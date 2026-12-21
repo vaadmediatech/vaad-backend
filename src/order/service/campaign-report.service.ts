@@ -14,7 +14,13 @@ import {
   CampaignImageSourceEnum,
 } from '../schema/campaign-image.schema';
 import { endDateOf, placeOf } from './booking-pricing';
+import {
+  deploymentTrackerOf,
+  GO_LIVE_NEEDS_IMAGE,
+  nextDeploymentStage,
+} from './deployment-tracker';
 import { OrderService } from './order.service';
+import { PartnerLinkService } from './partner-link.service';
 
 /** At most this many admin images per campaign. */
 export const MAX_CAMPAIGN_IMAGES = 50;
@@ -44,13 +50,19 @@ type ReportBooking = {
   } | null;
 };
 
-/** The button: Go Live until the campaign is live, then Complete. */
+/**
+ * The button: Go Live until the campaign is live, then Complete (Live to
+ * Monitoring, then Monitoring to Expired), then none.
+ */
 export function nextActionOf(
   status: OrderStatusEnum,
   deploymentStatus?: DeploymentStatusEnum,
 ): CampaignNextActionEnum | null {
   if (status !== OrderStatusEnum.CONFIRMED) return null;
-  if (deploymentStatus === DeploymentStatusEnum.LIVE) {
+  if (
+    deploymentStatus === DeploymentStatusEnum.LIVE ||
+    deploymentStatus === DeploymentStatusEnum.MONITORING
+  ) {
     return CampaignNextActionEnum.COMPLETE;
   }
   if (deploymentStatus === DeploymentStatusEnum.COMPLETED) return null;
@@ -69,6 +81,7 @@ export class CampaignReportService {
     private readonly images: Model<CampaignImage>,
     private readonly fileService: FileService,
     private readonly orderService: OrderService,
+    private readonly partnerLinks: PartnerLinkService,
   ) {}
 
   async getReport(bookingId: string) {
@@ -120,6 +133,8 @@ export class CampaignReportService {
           ? placeOf(board.locationAddress, board.state)
           : null,
         partnerId: board?.partnerId ?? null,
+        // The partner's account _id, for the Media Partner ID link.
+        mediaPartnerId: await this.partnerLinks.accountIdOf(board?.partnerId),
       },
       nextAction,
       canGoLive:
@@ -208,6 +223,7 @@ export class CampaignReportService {
   async updateDeploymentStatus(
     bookingId: string,
     deploymentStatus: DeploymentStatusEnum,
+    from?: DeploymentStatusEnum,
   ) {
     if (
       deploymentStatus === DeploymentStatusEnum.LIVE &&
@@ -224,16 +240,58 @@ export class CampaignReportService {
         .exists({ _id: bookingId, status: OrderStatusEnum.CONFIRMED })
         .exec();
       if (!hasImage && confirmed) {
-        throw new BadRequestException(
-          'Add at least one campaign image before going live',
-        );
+        throw new BadRequestException(GO_LIVE_NEEDS_IMAGE);
       }
     }
 
     return this.orderService.updateDeploymentStatus(
       bookingId,
       deploymentStatus,
+      from,
     );
+  }
+
+  /**
+   * The tracker's Complete (and the report's Complete): moves the campaign
+   * one stage on from where it is. Returns the updated tracker.
+   */
+  async completeStage(bookingId: string) {
+    const booking = await this.findBooking(bookingId);
+    if (
+      booking.status !== OrderStatusEnum.CONFIRMED ||
+      !booking.deploymentStatus
+    ) {
+      throw new BadRequestException('Only confirmed bookings can be deployed');
+    }
+    const next = nextDeploymentStage(booking.deploymentStatus);
+    if (!next) {
+      throw new BadRequestException('This campaign has already expired');
+    }
+
+    const updated = await this.updateDeploymentStatus(
+      bookingId,
+      next,
+      booking.deploymentStatus,
+    );
+    return {
+      bookingId: updated._id,
+      deploymentStatus: updated.deploymentStatus ?? null,
+      deploymentTracker: deploymentTrackerOf(
+        updated,
+        await this.hasAdminImage(updated._id),
+      ),
+    };
+  }
+
+  /** Whether the admin has added a campaign image (needed to go Live). */
+  hasAdminImage(bookingId: Types.ObjectId | string) {
+    return this.images
+      .exists({
+        booking: new Types.ObjectId(String(bookingId)),
+        source: CampaignImageSourceEnum.ADMIN,
+      })
+      .exec()
+      .then(Boolean);
   }
 
   private async findBooking(id: string): Promise<ReportBooking> {

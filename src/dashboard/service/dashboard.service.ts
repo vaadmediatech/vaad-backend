@@ -12,6 +12,7 @@ import {
   WEEK_MS,
 } from 'src/billboard/service/board-stats.service';
 import {
+  AD_UP_DEPLOYMENT_STATUSES,
   DeploymentStatusEnum,
   OrderStatusEnum,
 } from 'src/order/enum/order.enum';
@@ -34,6 +35,7 @@ export const DEPLOYMENT_PROGRESS: Record<DeploymentStatusEnum, number> = {
   [DeploymentStatusEnum.DISPATCH_TO_SITE]: 33,
   [DeploymentStatusEnum.INSTALLATION_ONGOING]: 66,
   [DeploymentStatusEnum.LIVE]: 100,
+  [DeploymentStatusEnum.MONITORING]: 100,
   [DeploymentStatusEnum.COMPLETED]: 100,
 };
 
@@ -81,7 +83,7 @@ export class DashboardService {
       this.bookings
         .countDocuments({
           ...existed,
-          deploymentStatus: DeploymentStatusEnum.LIVE,
+          deploymentStatus: { $in: AD_UP_DEPLOYMENT_STATUSES },
         })
         .exec(),
       this.bookings

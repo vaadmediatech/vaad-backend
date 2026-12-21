@@ -109,7 +109,9 @@ describe('DashboardService.getSummary', () => {
 
     const [, , [liveLastWeek], [pendingLastWeek]] =
       bookings.countDocuments.mock.calls;
-    expect(liveLastWeek.deploymentStatus).toBe(DeploymentStatusEnum.LIVE);
+    expect(liveLastWeek.deploymentStatus).toEqual({
+      $in: [DeploymentStatusEnum.LIVE, DeploymentStatusEnum.MONITORING],
+    });
     expect(pendingLastWeek.status).toBe(OrderStatusEnum.PENDING);
     expect(liveLastWeek.createdAt.$lte.getTime()).toBeLessThan(Date.now());
     expect(orders.aggregate.mock.calls[0][0][0].$match.status).toBe(

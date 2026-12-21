@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { BullModule } from '@nestjs/bullmq';
 import { BillboardService } from './service/billboard.service';
 import { BillboardController } from './controller/user-billboard.controller';
 import { MongooseModule } from '@nestjs/mongoose';
@@ -58,6 +59,8 @@ import {
     DiscountModule,
     FileModule,
     ActivityModule,
+    // Review board emails the partner its decision.
+    BullModule.registerQueue({ name: 'EMAIL_QUEUE' }),
   ],
 })
 export class BillboardModule {}

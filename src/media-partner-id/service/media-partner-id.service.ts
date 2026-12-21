@@ -290,6 +290,19 @@ export class MediaPartnerIdService {
     );
   }
 
+  /** The partner account a code is assigned to, or null. */
+  async partnerOfCode(code?: string | null): Promise<PartnerSummary | null> {
+    if (!code) return null;
+    const item = await this.ids
+      .findOne({ code: normalizeCode(code) })
+      .populate<{
+        mediaPartnerId: PartnerSummary | null;
+      }>('mediaPartnerId', PARTNER_FIELDS)
+      .lean()
+      .exec();
+    return item?.mediaPartnerId ?? null;
+  }
+
   /** The codes assigned to one partner account. */
   async codesOf(partnerAccountId: string) {
     if (!Types.ObjectId.isValid(partnerAccountId)) return [];

@@ -1,8 +1,15 @@
 import { Type } from 'class-transformer';
 import { PaymentType } from '../enum/payment.enum';
-import { DeploymentStatusEnum, OrderStatusEnum } from '../enum/order.enum';
+import {
+  BookingCancellationReasonEnum,
+  DeploymentStatusEnum,
+  OrderStatusEnum,
+} from '../enum/order.enum';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  Matches,
+  MaxLength,
+  ValidateIf,
   Equals,
   IsArray,
   ArrayNotEmpty,
@@ -136,6 +143,30 @@ export class UpdateDeploymentStatusDTO {
   @ApiProperty({ enum: DeploymentStatusEnum })
   @IsEnum(DeploymentStatusEnum)
   deploymentStatus: DeploymentStatusEnum;
+}
+
+/** Cancel Booking dialog. CUSTOM needs a note (the typed reason). */
+export class CancelBookingDTO {
+  @ApiProperty({
+    enum: BookingCancellationReasonEnum,
+    description: 'From GET /orders/admins/bookings/cancellation-reasons',
+  })
+  @IsEnum(BookingCancellationReasonEnum)
+  reason: BookingCancellationReasonEnum;
+
+  @ApiPropertyOptional({
+    example: 'Brand moved the campaign to Q2',
+    description: 'Required for CUSTOM (the typed reason); optional otherwise',
+  })
+  @ValidateIf(
+    (dto: CancelBookingDTO) =>
+      dto.reason === BookingCancellationReasonEnum.CUSTOM ||
+      dto.note !== undefined,
+  )
+  @IsString()
+  @Matches(/\S/, { message: 'Write a reason for cancellation' })
+  @MaxLength(500)
+  note?: string;
 }
 
 export class UpdateBookingStatusDTO {

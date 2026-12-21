@@ -129,6 +129,7 @@ export const favoriteExample = { status: 'like' };
 export const adminBoardExample = {
   ...storedBoard,
   ...pricing,
+  mediaPartnerId: '6b0d5cf101f96dedc4985bde',
   status: 'available',
 };
 

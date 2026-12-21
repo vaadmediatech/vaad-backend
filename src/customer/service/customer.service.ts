@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { DeploymentStatusEnum } from 'src/order/enum/order.enum';
+import { AD_UP_DEPLOYMENT_STATUSES } from 'src/order/enum/order.enum';
 import { PaymentStatusEnum } from 'src/order/enum/payment.enum';
 import { Booking } from 'src/order/schema/booking.schema';
 import { Order } from 'src/order/schema/order.schema';
@@ -70,7 +70,7 @@ export class CustomerService {
       this.bookings
         .countDocuments({
           user: String(userId),
-          deploymentStatus: DeploymentStatusEnum.LIVE,
+          deploymentStatus: { $in: AD_UP_DEPLOYMENT_STATUSES },
         })
         .exec(),
       this.orders

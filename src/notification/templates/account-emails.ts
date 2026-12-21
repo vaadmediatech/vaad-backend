@@ -74,6 +74,47 @@ export function registrationRejectedTemplate(
   );
 }
 
+/** Review board: the admin's decision on a board the partner submitted. */
+export function boardReviewTemplate({
+  name,
+  board,
+  decision,
+  note,
+  link,
+}: {
+  name: string;
+  board: string;
+  decision: 'approved' | 'changes' | 'cancelled';
+  note?: string;
+  link: string;
+}) {
+  const copy = {
+    approved: {
+      title: 'Your billboard is approved',
+      text: 'has been approved and is now listed for brands to book.',
+      action: 'View billboards',
+    },
+    changes: {
+      title: 'Your billboard needs changes',
+      text: 'needs a few changes before we can list it. Edit the board and save it to send it for review again.',
+      action: 'Update billboard',
+    },
+    cancelled: {
+      title: 'Your billboard request was cancelled',
+      text: 'was not approved, so it will not be listed.',
+      action: 'Go to dashboard',
+    },
+  }[decision];
+
+  return layout(
+    copy.title,
+    `<p>Hi ${escapeHtml(name || 'there')},</p>
+     <p>Your billboard <strong>${escapeHtml(board)}</strong> ${copy.text}</p>
+     ${note ? `<p style="background:#fff5e6;padding:12px;border-radius:6px;white-space:pre-line">${escapeHtml(note)}</p>` : ''}
+     ${button(link, copy.action)}`,
+  );
+}
+
 export function accountSuspendedTemplate(name: string, reason: string) {
   return layout(
     'Your account is suspended',

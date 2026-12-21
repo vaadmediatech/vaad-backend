@@ -9,7 +9,11 @@ import { Order } from '../schema/order.schema';
 import { Model, Types } from 'mongoose';
 import { PaymentService } from './payment.service';
 import { PaymentStatusEnum, PaymentType } from '../enum/payment.enum';
-import { CreateOrderPaymentDTO, OrderItemDTO } from '../dto/order.dto';
+import {
+  CancelBookingDTO,
+  CreateOrderPaymentDTO,
+  OrderItemDTO,
+} from '../dto/order.dto';
 import {
   endDateOf,
   lagosDay,
@@ -83,13 +87,19 @@ export class OrderService {
   async updateDeploymentStatus(
     bookingId: string,
     deploymentStatus: DeploymentStatusEnum,
+    /** Only move from this stage (the tracker's Complete), else 400. */
+    from?: DeploymentStatusEnum,
   ) {
     if (!Types.ObjectId.isValid(bookingId)) {
       throw new BadRequestException('Invalid booking id');
     }
 
     const booking = await this.BookingModel.findOneAndUpdate(
-      { _id: bookingId, status: OrderStatusEnum.CONFIRMED },
+      {
+        _id: bookingId,
+        status: OrderStatusEnum.CONFIRMED,
+        ...(from ? { deploymentStatus: from } : {}),
+      },
       { $set: { deploymentStatus } },
       { returnDocument: 'after', runValidators: true },
     ).exec();
@@ -110,6 +120,17 @@ export class OrderService {
       return booking;
     }
 
+    if (
+      from &&
+      (await this.BookingModel.exists({
+        _id: bookingId,
+        status: OrderStatusEnum.CONFIRMED,
+      }))
+    ) {
+      throw new BadRequestException(
+        'This campaign was just updated by someone else. Reload and try again',
+      );
+    }
     // Tell a missing booking apart from one that is not confirmed yet.
     if (await this.BookingModel.exists({ _id: bookingId })) {
       throw new BadRequestException('Only confirmed bookings can be deployed');
@@ -125,7 +146,11 @@ export class OrderService {
    * - Cancelling a confirmed booking takes it out of deployment.
    * Confirming and cancelling are logged in the Activity History.
    */
-  async updateBookingStatus(bookingId: string, status: OrderStatusEnum) {
+  async updateBookingStatus(
+    bookingId: string,
+    status: OrderStatusEnum,
+    extraSet: Partial<Booking> = {},
+  ) {
     if (!Types.ObjectId.isValid(bookingId)) {
       throw new NotFoundException('Booking not found');
     }
@@ -167,7 +192,7 @@ export class OrderService {
       ]);
     }
 
-    const update: Record<string, unknown> = { $set: { status } };
+    const update: Record<string, unknown> = { $set: { ...extraSet, status } };
     if (status === OrderStatusEnum.CANCELLED) {
       update.$unset = { deploymentStatus: 1 };
     }
@@ -205,6 +230,46 @@ export class OrderService {
     }
 
     return updated;
+  }
+
+  /**
+   * The Cancel Booking dialog. Same rules as choosing CANCELLED in the
+   * status dropdown (final; leaves deployment), and keeps the reason. A
+   * cancelled booking no longer holds its board, so the dates can be
+   * booked again. Payments are not refunded here: use Transactions.
+   */
+  async cancelBooking(
+    bookingId: string,
+    { reason, note }: CancelBookingDTO,
+    adminId?: string,
+  ) {
+    if (!Types.ObjectId.isValid(bookingId)) {
+      throw new NotFoundException('Booking not found');
+    }
+    const booking = await this.BookingModel.findById(bookingId)
+      .select('status')
+      .lean()
+      .orFail(new NotFoundException('Booking not found'))
+      .exec();
+    if (booking.status === OrderStatusEnum.CANCELLED) {
+      throw new BadRequestException('This booking is already cancelled');
+    }
+
+    const extra: Partial<Booking> = {
+      cancellationReason: reason,
+      cancelledAt: new Date(),
+    };
+    const trimmed = note?.trim();
+    if (trimmed) extra.cancellationNote = trimmed;
+    if (adminId && Types.ObjectId.isValid(adminId)) {
+      extra.cancelledBy = new Types.ObjectId(adminId);
+    }
+
+    return this.updateBookingStatus(
+      bookingId,
+      OrderStatusEnum.CANCELLED,
+      extra,
+    );
   }
 
   async getBookingTotals(period: BookingPeriodEnum = BookingPeriodEnum.WEEK) {

@@ -1,9 +1,26 @@
 import { randomDigits } from '@app/util/general/function/random.function';
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { SchemaTypes } from 'mongoose';
+import { SchemaTypes, Types } from 'mongoose';
 import { Billboard } from 'src/billboard/schema/billboard.schema';
 import { MediaPartner } from 'src/media-partner/schema/media-partner.schema';
-import { DeploymentStatusEnum, OrderStatusEnum } from '../enum/order.enum';
+import {
+  BookingCancellationReasonEnum,
+  DeploymentStatusEnum,
+  OrderStatusEnum,
+} from '../enum/order.enum';
+
+/** One move to a deployment stage: the tracker's date for that stage. */
+@Schema({ _id: false })
+export class DeploymentStageEntry {
+  @Prop({ type: String, enum: DeploymentStatusEnum, required: true })
+  status: DeploymentStatusEnum;
+
+  @Prop({ required: true })
+  at: Date;
+}
+
+export const DeploymentStageEntrySchema =
+  SchemaFactory.createForClass(DeploymentStageEntry);
 
 @Schema({ timestamps: true })
 export class Booking {
@@ -17,6 +34,14 @@ export class Booking {
   /** Unset until the booking is confirmed; then tracks putting the ad up. */
   @Prop({ type: String, enum: DeploymentStatusEnum })
   deploymentStatus?: DeploymentStatusEnum;
+
+  /**
+   * Every stage change, oldest first, added by the hooks below whenever
+   * deploymentStatus is set. Bookings deployed before this was kept have
+   * none: their tracker dates are null.
+   */
+  @Prop({ type: [DeploymentStageEntrySchema], default: [] })
+  deploymentHistory?: DeploymentStageEntry[];
 
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Billboard' })
   billboard: Billboard | string;
@@ -57,6 +82,19 @@ export class Booking {
    */
   @Prop({ type: Boolean, default: false })
   renewal?: boolean;
+
+  /** Set by Cancel Booking (PATCH /orders/admins/bookings/{id}/cancel). */
+  @Prop({ type: String, enum: BookingCancellationReasonEnum })
+  cancellationReason?: BookingCancellationReasonEnum;
+
+  @Prop({ type: String, trim: true })
+  cancellationNote?: string;
+
+  @Prop()
+  cancelledAt?: Date;
+
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'Admin' })
+  cancelledBy?: Types.ObjectId;
 }
 
 export const BookingSchema = SchemaFactory.createForClass(Booking);
@@ -72,6 +110,14 @@ BookingSchema.pre('validate', function () {
     this.deploymentStatus == null
   ) {
     this.deploymentStatus = DeploymentStatusEnum.AWAITING_DEPLOYMENT;
+  }
+  // The tracker's date for the stage just set.
+  if (this.deploymentStatus && this.isModified('deploymentStatus')) {
+    this.deploymentHistory ??= [];
+    this.deploymentHistory.push({
+      status: this.deploymentStatus,
+      at: new Date(),
+    });
   }
 });
 
@@ -100,6 +146,34 @@ export function startDeploymentOnConfirm(
   }
 }
 
+/**
+ * Adds the stage an update sets to deploymentHistory, with the time, so the
+ * tracker can show when each stage was reached. Run after
+ * startDeploymentOnConfirm, which may add the stage.
+ */
+export function recordDeploymentStage(
+  update: Record<string, any> | null | undefined,
+  now = new Date(),
+) {
+  if (update == null || Array.isArray(update)) {
+    return;
+  }
+
+  const set = (update.$set ?? {}) as Record<string, unknown>;
+  const deploymentStatus = set.deploymentStatus ?? update.deploymentStatus;
+  const push = (update.$push ?? {}) as Record<string, unknown>;
+
+  if (deploymentStatus == null || push.deploymentHistory !== undefined) {
+    return;
+  }
+  update.$push = {
+    ...push,
+    deploymentHistory: { status: deploymentStatus, at: now },
+  };
+}
+
 BookingSchema.pre(['updateOne', 'updateMany', 'findOneAndUpdate'], function () {
-  startDeploymentOnConfirm(this.getUpdate() as Record<string, any> | null);
+  const update = this.getUpdate() as Record<string, any> | null;
+  startDeploymentOnConfirm(update);
+  recordDeploymentStage(update);
 });

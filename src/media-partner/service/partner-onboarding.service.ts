@@ -49,7 +49,7 @@ import {
   PartnerVerificationStatusEnum,
 } from '../enum/partner-onboarding.enum';
 import { DocumentReview, MediaPartner } from '../schema/media-partner.schema';
-import { isDuplicateKey, PartnerCodeService } from './partner-code.service';
+import { PartnerCodeService } from './partner-code.service';
 
 const MB = 1024 * 1024;
 
@@ -498,19 +498,19 @@ export class PartnerOnboardingService {
       },
       ...(approved ? { $unset: { verificationNote: 1 as const } } : {}),
     };
-    const updated = approved
-      ? await this.approve(partner, changes)
-      : await this.partners
-          .findOneAndUpdate(
-            {
-              _id: partner._id,
-              verificationStatus: PartnerVerificationStatusEnum.PENDING,
-            },
-            changes,
-            { returnDocument: 'after' },
-          )
-          .lean<PartnerRow>()
-          .exec();
+    // No Partner ID is made on approval: admins create and assign them by
+    // hand on the Partner IDs page (POST /media-partner-ids/admins).
+    const updated = await this.partners
+      .findOneAndUpdate(
+        {
+          _id: partner._id,
+          verificationStatus: PartnerVerificationStatusEnum.PENDING,
+        },
+        changes,
+        { returnDocument: 'after' },
+      )
+      .lean<PartnerRow>()
+      .exec();
     if (!updated) {
       throw new BadRequestException(
         'This registration was just changed by someone else. Reload and try again',
@@ -551,45 +551,6 @@ export class PartnerOnboardingService {
       );
 
     return this.view(updated, { admin: true });
-  }
-
-  /**
-   * Approve and give the partner their Partner ID together, so an approved
-   * partner always has one. Retries when two approvals pick the same new
-   * code at once.
-   */
-  private async approve(
-    partner: PartnerRow,
-    changes: Parameters<Model<MediaPartner>['updateOne']>[1],
-  ) {
-    for (let attempt = 1; ; attempt++) {
-      const session = await this.partners.startSession();
-      try {
-        let updated: PartnerRow | null = null;
-        await session.withTransaction(async () => {
-          updated = await this.partners
-            .findOneAndUpdate(
-              {
-                _id: partner._id,
-                verificationStatus: PartnerVerificationStatusEnum.PENDING,
-              },
-              changes,
-              { returnDocument: 'after', session },
-            )
-            .lean<PartnerRow>()
-            .exec();
-          if (!updated) return;
-          await this.codes.ensureCode(updated, session);
-        });
-        return updated
-          ? this.partners.findById(partner._id).lean<PartnerRow>().exec()
-          : null;
-      } catch (error) {
-        if (!isDuplicateKey(error) || attempt >= 5) throw error;
-      } finally {
-        await session.endSession();
-      }
-    }
   }
 
   private async find(partnerId: string): Promise<PartnerRow> {
@@ -674,11 +635,6 @@ export class PartnerOnboardingService {
       /** The Partner ID column (first code). */
       partnerCode: codes[0] ?? null,
       partnerCodes: codes,
-      /** "Generated automatically upon approval": the code approval makes. */
-      nextPartnerCode:
-        codes.length || status === PartnerVerificationStatusEnum.APPROVED
-          ? null
-          : await this.codes.nextCode(),
       /** Login state: ACTIVE, AWAITING_EMAIL_VERIFICATION or SUSPENDED. */
       accountStatus: partner.status,
       /** The list's Status: ACTIVE, PENDING, INCOMPLETE, DECLINED, SUSPENDED. */
