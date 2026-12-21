@@ -22,6 +22,7 @@ import { RolesEnum } from '@app/util/auth/enum/roles.enum';
 import {
   ApiAdminAuth,
   ApiBadRequest,
+  ApiForbidden,
   ApiNotFound,
   ApiOk,
   ApiOkExamples,
@@ -41,6 +42,21 @@ const RANGE_ERROR =
   'range must be one of the following values: all, last7days, last30days';
 const STATUS_ERROR =
   'status must be one of the following values: ACTIVE, EXPIRED';
+const PAGE_ERRORS = [
+  'limit must not be greater than 100',
+  'limit must not be less than 1',
+  'page must not be less than 1',
+];
+
+const READ_403 = [
+  'Admin access required: signed in, but not as an admin',
+  'This account has been deactivated: the admin was deactivated after signing in',
+  "Your role does not give access to Subscriptions: the team member's role has no Subscriptions access (Super Admins have it)",
+];
+const WRITE_403 = [
+  ...READ_403,
+  'Your role can only view Subscriptions: deleting needs MANAGE',
+];
 
 @ApiTags('Admin Subscribers')
 @ApiAdminAuth()
@@ -62,6 +78,7 @@ export class AdminNewsletterController {
       value: emptySubscriberStatsExample,
     },
   })
+  @ApiForbidden(...READ_403)
   stats(@Token() token: TokenDto) {
     this.requireAdmin(token);
     return this.newsletterService.getStats();
@@ -77,7 +94,13 @@ export class AdminNewsletterController {
     filled: { summary: 'A page', value: subscriberListExample },
     empty: { summary: 'No subscribers yet', value: emptySubscriberListExample },
   })
-  @ApiBadRequest('from must be on or before to', STATUS_ERROR, RANGE_ERROR)
+  @ApiBadRequest(
+    'from must be on or before to',
+    STATUS_ERROR,
+    RANGE_ERROR,
+    ...PAGE_ERRORS,
+  )
+  @ApiForbidden(...READ_403)
   list(@Token() token: TokenDto, @Query() dto: SubscriberListDto) {
     this.requireAdmin(token);
     return this.newsletterService.list(dto);
@@ -91,7 +114,14 @@ export class AdminNewsletterController {
   })
   @ApiProduces('text/csv')
   @ApiOkResponse({
-    description: 'The CSV file (Content-Disposition: attachment)',
+    description:
+      'The CSV file. Headers: Content-Type text/csv; charset=utf-8, and Content-Disposition attachment; filename="subscribers-YYYYMMDD.csv" (the Lagos date of the download). An empty result is the header row only.',
+    headers: {
+      'Content-Disposition': {
+        description: 'attachment; filename="subscribers-20261221.csv"',
+        schema: { type: 'string' },
+      },
+    },
     content: {
       'text/csv': {
         schema: { type: 'string' },
@@ -100,6 +130,7 @@ export class AdminNewsletterController {
     },
   })
   @ApiBadRequest('from must be on or before to', STATUS_ERROR, RANGE_ERROR)
+  @ApiForbidden(...READ_403)
   async export(@Token() token: TokenDto, @Query() dto: SubscriberFilterDto) {
     this.requireAdmin(token);
     const csv = await this.newsletterService.exportCsv(dto);
@@ -122,6 +153,7 @@ export class AdminNewsletterController {
   })
   @ApiOk('Deleted', subscriberDeletedExample)
   @ApiNotFound('Subscriber not found')
+  @ApiForbidden(...WRITE_403)
   remove(@Token() token: TokenDto, @Param('id') id: string) {
     this.requireAdmin(token);
     return this.newsletterService.remove(id);

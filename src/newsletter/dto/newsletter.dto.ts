@@ -79,7 +79,13 @@ export class SubscriberFilterDto {
 
 /** The All Subscribers table. */
 export class SubscriberListDto extends SubscriberFilterDto {
-  @ApiPropertyOptional({ default: 10, minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({
+    default: 10,
+    minimum: 1,
+    maximum: 100,
+    example: 10,
+    description: 'Rows per page (Show 10 entries)',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -87,7 +93,12 @@ export class SubscriberListDto extends SubscriberFilterDto {
   @Max(100)
   limit: number = 10;
 
-  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @ApiPropertyOptional({
+    default: 1,
+    minimum: 1,
+    example: 1,
+    description: 'Page number',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
