@@ -29,7 +29,8 @@ export class OrderController {
   @Get('/pay-later')
   @ApiOperation({
     summary: 'My saved Pay Later orders',
-    description: 'Returns { orders }.',
+    description:
+      'Returns { orders }. documents are signed links that work for 1 hour.',
   })
   @ApiOk(
     'Newest first. bookings[].billboard is the board id here.',
@@ -67,7 +68,7 @@ export class OrderController {
   @ApiOperation({
     summary: 'One of my orders',
     description:
-      "With its bookings and their boards. 404 if it is not the signed-in customer's.",
+      "With its bookings and their boards. documents are signed links that work for 1 hour. 404 if it is not the signed-in customer's.",
   })
   @ApiParam({
     name: 'id',
@@ -119,7 +120,7 @@ export class OrderController {
   @ApiOperation({
     summary: 'Book: save the order (Pay Later or Pay Now)',
     description:
-      'Runs the same checks as /orders/summary, saves the order and one booking per board (status PENDING), and removes those boards from the cart. Pay Now also returns paymentLink and paymentReference and saves a PENDING transaction; after paying, call GET /payments/verify?reference=<paymentReference>. totalAmount = subtotal + serviceFee (10% of subtotal) + vat (7.5% of subtotal). Returns the order with subtotal, serviceFee, vat, totalAmount and its bookings.',
+      'Runs the same checks as /orders/summary, saves the order and one booking per board (status PENDING), and removes those boards from the cart. Pay Now also returns paymentLink and paymentReference and saves a PENDING transaction; after paying, call GET /payments/verify?reference=<paymentReference>. totalAmount = subtotal + serviceFee (10% of subtotal) + vat (7.5% of subtotal). Returns the order with subtotal, serviceFee, vat, totalAmount and its bookings; documents are signed links that work for 1 hour.',
   })
   @ApiCreatedExamples(
     'The saved order. Pay Now also has paymentLink: send the customer there.',

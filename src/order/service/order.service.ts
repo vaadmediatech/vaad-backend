@@ -28,6 +28,7 @@ import {
 } from '../enum/order.enum';
 import { ActivityService } from 'src/activity/service/activity.service';
 import { CartService } from './cart.service';
+import { FileService } from 'src/file/service/file.service';
 import { TransactionService } from 'src/transaction/service/transaction.service';
 import {
   ActivityEntityEnum,
@@ -54,7 +55,21 @@ export class OrderService {
     private readonly activityService: ActivityService,
     private readonly cartService: CartService,
     private readonly transactionService: TransactionService,
+    private readonly fileService: FileService,
   ) {}
+
+  /**
+   * The order as the customer sees it: documents are signed links that work
+   * for 1 hour (the bucket is private). The database keeps the plain links.
+   */
+  private async withReadableDocuments(order: unknown): Promise<Order> {
+    const doc = order as { toJSON?: () => Record<string, any> };
+    const json = doc.toJSON ? doc.toJSON() : (order as Record<string, any>);
+    return {
+      ...json,
+      documents: await this.fileService.toReadableUrls(json.documents ?? []),
+    } as Order;
+  }
 
   async getBookings(status?: OrderStatusEnum) {
     return this.BookingModel.find(status === undefined ? {} : { status })
@@ -257,13 +272,19 @@ export class OrderService {
     };
   }
 
-  async getPayLaterOrders(userId: string): Promise<Order[]> {
-    return this.OrderModel.find({ userId, paymentType: PaymentType.PAY_LATER })
+  async getPayLaterOrders(userId: string) {
+    const orders = await this.OrderModel.find({
+      userId,
+      paymentType: PaymentType.PAY_LATER,
+    })
       .sort({ createdAt: -1, _id: -1 })
       .exec();
+    return Promise.all(
+      orders.map((order) => this.withReadableDocuments(order)),
+    );
   }
 
-  async getOrderById(id: string, userId: string): Promise<Order> {
+  async getOrderById(id: string, userId: string) {
     if (!Types.ObjectId.isValid(id)) {
       const error = new BadRequestException('Invalid order ID');
       this.logger.error(
@@ -288,7 +309,7 @@ export class OrderService {
       );
       throw error;
     }
-    return order;
+    return this.withReadableDocuments(order);
   }
 
   /**
@@ -404,7 +425,7 @@ export class OrderService {
     userId: string,
     { orderItems, ...createOrderDto }: CreateOrderPaymentDTO,
     email: string,
-  ): Promise<Order> {
+  ) {
     const summary = await this.getBookingSummary(orderItems);
     const billboardIds = summary.items.map((line) => line.billboardId);
 
@@ -442,6 +463,10 @@ export class OrderService {
       const order = new this.OrderModel({
         _id: oderId,
         ...createOrderDto,
+        // Signed links sent back are saved as their plain links.
+        ...(createOrderDto.documents && {
+          documents: this.fileService.toStoredUrls(createOrderDto.documents),
+        }),
         userId,
         bookings,
         subtotal: summary.subtotal,
@@ -498,7 +523,7 @@ export class OrderService {
             error instanceof Error ? error.stack : String(error),
           ),
         );
-      return order;
+      return this.withReadableDocuments(order);
     } catch (error) {
       if (session.inTransaction()) {
         await session.abortTransaction();

@@ -1,3 +1,4 @@
+import { FileService } from 'src/file/service/file.service';
 import { TransactionService } from 'src/transaction/service/transaction.service';
 import { CampaignReportService } from './campaign-report.service';
 import { AdminBookingService } from './admin-booking.service';
@@ -35,6 +36,10 @@ describe('Weekly booking comparison', () => {
       { record: jest.fn() } as unknown as ActivityService,
       {} as CartService,
       transactions as unknown as TransactionService,
+      {
+        toReadableUrls: (urls: string[]) => Promise.resolve(urls),
+        toStoredUrls: (urls: string[]) => urls,
+      } as unknown as FileService,
     );
   });
 

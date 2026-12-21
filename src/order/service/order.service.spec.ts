@@ -1,3 +1,4 @@
+import { FileService } from 'src/file/service/file.service';
 import { TransactionService } from 'src/transaction/service/transaction.service';
 import { CartService } from './cart.service';
 import { ActivityService } from 'src/activity/service/activity.service';
@@ -93,6 +94,10 @@ describe('Order payment routing', () => {
         activity as unknown as ActivityService,
         cart as unknown as CartService,
         transactions as unknown as TransactionService,
+        {
+          toReadableUrls: (urls: string[]) => Promise.resolve(urls),
+          toStoredUrls: (urls: string[]) => urls,
+        } as unknown as FileService,
       );
       const order = await service.initiateOrderPayment(
         'user-id',

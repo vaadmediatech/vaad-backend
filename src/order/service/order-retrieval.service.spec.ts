@@ -1,3 +1,4 @@
+import { FileService } from 'src/file/service/file.service';
 import { TransactionService } from 'src/transaction/service/transaction.service';
 import { CartService } from './cart.service';
 import { ActivityService } from 'src/activity/service/activity.service';
@@ -41,13 +42,20 @@ describe('Order retrieval', () => {
       { record: jest.fn() } as unknown as ActivityService,
       {} as CartService,
       transactions as unknown as TransactionService,
+      {
+        toReadableUrls: (urls: string[]) =>
+          Promise.resolve(urls.map((url) => `${url}?signed=1`)),
+        toStoredUrls: (urls: string[]) => urls,
+      } as unknown as FileService,
     );
   });
 
   it('filters pay-later orders by owner and sorts newest first', async () => {
     const orders = [{ _id: id, userId, paymentType: PaymentType.PAY_LATER }];
     exec.mockResolvedValue(orders);
-    expect(await service.getPayLaterOrders(userId)).toEqual(orders);
+    expect(await service.getPayLaterOrders(userId)).toEqual([
+      { ...orders[0], documents: [] },
+    ]);
     expect(model.find).toHaveBeenCalledWith({
       userId,
       paymentType: PaymentType.PAY_LATER,
@@ -63,8 +71,27 @@ describe('Order retrieval', () => {
   it('retrieves an order of any payment type belonging to the user', async () => {
     const order = { _id: id, userId, paymentType: PaymentType.INSTANT };
     exec.mockResolvedValue(order);
-    expect(await service.getOrderById(id, userId)).toEqual(order);
+    expect(await service.getOrderById(id, userId)).toEqual({
+      ...order,
+      documents: [],
+    });
     expect(model.findOne).toHaveBeenCalledWith({ _id: id, userId });
+  });
+
+  it('returns documents as signed links; the database keeps the plain links', async () => {
+    const url =
+      'https://test-bucket.s3.eu-west-1.amazonaws.com/documents/brief.pdf';
+    const order = { _id: id, userId, documents: [url] };
+    exec.mockResolvedValue({ toJSON: () => ({ ...order }) });
+    expect((await service.getOrderById(id, userId)).documents).toEqual([
+      `${url}?signed=1`,
+    ]);
+    expect(order.documents).toEqual([url]);
+
+    exec.mockResolvedValue([{ toJSON: () => ({ ...order }) }]);
+    expect((await service.getPayLaterOrders(userId))[0].documents).toEqual([
+      `${url}?signed=1`,
+    ]);
   });
 
   it('rejects invalid IDs before querying the database', async () => {

@@ -68,7 +68,8 @@ export class CreateOrderPaymentDTO {
 
   @ApiPropertyOptional({
     type: [String],
-    description: 'Uploaded or imported artwork URLs.',
+    description:
+      'Artwork: fileUrl values from POST /files/uploads (show previewUrl on the form). Saved as plain links; order responses return them signed for 1 hour. Signed links sent back are saved as plain links.',
   })
   @IsOptional()
   @IsArray()

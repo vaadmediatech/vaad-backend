@@ -1,3 +1,4 @@
+import { FileService } from 'src/file/service/file.service';
 import { TransactionService } from 'src/transaction/service/transaction.service';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Model, Types } from 'mongoose';
@@ -76,6 +77,10 @@ function build(status: OrderStatusEnum | null, confirmed: unknown[] = []) {
     activity as unknown as ActivityService,
     {} as CartService,
     transactions as unknown as TransactionService,
+    {
+      toReadableUrls: (urls: string[]) => Promise.resolve(urls),
+      toStoredUrls: (urls: string[]) => urls,
+    } as unknown as FileService,
   );
   return { service, bookings, activity };
 }
