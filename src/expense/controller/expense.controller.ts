@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Body,
   Controller,
@@ -43,6 +45,7 @@ import { ExpenseService } from '../service/expense.service';
 
 @ApiTags('Admin Expenses')
 @ApiAdminAuth()
+@AdminSection(AdminSectionEnum.TRANSACTIONS)
 @Controller('expenses/admins')
 export class ExpenseController {
   constructor(

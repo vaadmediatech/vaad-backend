@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Controller,
   DefaultValuePipe,
@@ -50,6 +52,7 @@ import {
 
 @ApiTags('Admin Orders')
 @ApiAuth()
+@AdminSection(AdminSectionEnum.BOOKINGS_ORDERS)
 @Controller('orders/admins')
 export class AdminOrderController {
   constructor(

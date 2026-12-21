@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Body,
   Controller,
@@ -50,6 +52,7 @@ import {
 
 @ApiTags('Admin Billboards')
 @ApiAuth()
+@AdminSection(AdminSectionEnum.BOARDS)
 @Controller('billboards/admins')
 export class AdminBillboardController {
   constructor(

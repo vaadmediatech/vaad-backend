@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Body,
   Controller,
@@ -102,6 +104,7 @@ const CUSTOMER_ID_PARAM = {
 
 @ApiTags('Admin Customers')
 @ApiAdminAuth()
+@AdminSection(AdminSectionEnum.CUSTOMERS)
 @Controller('customers/admins')
 export class AdminCustomerController {
   constructor(

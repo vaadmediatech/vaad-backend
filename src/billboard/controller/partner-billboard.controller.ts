@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Body,
   Controller,
@@ -83,6 +85,7 @@ function validateAs<T>(dto: new () => T, body: unknown): Promise<T> {
 
 @ApiTags('Media Partner Billboards')
 @ApiAuth()
+@AdminSection(AdminSectionEnum.BOARDS)
 @Controller('billboards/media-partners')
 export class MediaPartnerBillboardController {
   constructor(

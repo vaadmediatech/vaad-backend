@@ -1,3 +1,4 @@
+import { AnyAdmin } from 'src/admin/admin-context';
 import {
   Body,
   Controller,
@@ -19,6 +20,7 @@ import {
 
 @ApiTags('Files')
 @ApiAuth()
+@AnyAdmin()
 @Controller('files')
 export class FileController {
   private readonly logger = new Logger(FileController.name);

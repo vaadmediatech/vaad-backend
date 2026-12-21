@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Controller,
   Get,
@@ -26,6 +28,7 @@ import { VerifyPaymentDto } from '../dto/transaction.dto';
 import { TransactionService } from '../service/transaction.service';
 
 @ApiTags('Payments')
+@AdminSection(AdminSectionEnum.TRANSACTIONS)
 @Controller('payments')
 export class PaymentController {
   constructor(private readonly transactionService: TransactionService) {}

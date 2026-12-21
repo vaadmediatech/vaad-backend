@@ -1,3 +1,5 @@
+import { AdminSection, AnyAdmin } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import { Controller, ForbiddenException, Get, Param } from '@nestjs/common';
 import { IsObjectIdPipe } from '@nestjs/mongoose';
 import { MediaPartnerService } from '../service/media-partner.service';
@@ -21,6 +23,7 @@ import {
 
 @ApiTags('Media Partner')
 @ApiAuth()
+@AdminSection(AdminSectionEnum.MEDIA_PARTNERS)
 @Controller('media-partners')
 export class MediaPartnerController {
   constructor(
@@ -29,6 +32,7 @@ export class MediaPartnerController {
   ) {}
 
   @Get('ids')
+  @AnyAdmin()
   @ApiOperation({
     summary: 'Every partner ID in use',
     description: 'Returns { ids }.',
@@ -47,6 +51,7 @@ export class MediaPartnerController {
 
   /** Every partner as { _id, email, fullName, businessName, status }. */
   @Get('admins/options')
+  @AnyAdmin()
   @ApiOperation({
     summary: 'Partners for dropdowns',
     description:

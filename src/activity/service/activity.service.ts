@@ -9,6 +9,7 @@ import {
   ActivityTypeEnum,
 } from '../enum/activity.enum';
 import { Activity } from '../schema/activity.schema';
+import { currentAdminId } from 'src/admin/admin-context';
 
 type Id = string | Types.ObjectId;
 
@@ -51,8 +52,12 @@ export class ActivityService {
         subDescription = user?.fullName || undefined;
       }
 
+      const adminId = currentAdminId();
       await this.activities.create({
         ...activity,
+        ...(adminId && Types.ObjectId.isValid(adminId)
+          ? { admin: new Types.ObjectId(adminId) }
+          : {}),
         subDescription,
         category: ACTIVITY_TYPES[activity.type].category,
       });
@@ -62,6 +67,49 @@ export class ActivityService {
         error instanceof Error ? error.stack : String(error),
       );
     }
+  }
+
+  /**
+   * A team member's Activity Log: what they did in the dashboard, and what
+   * was done to their account. Newest first, paged.
+   */
+  async listForAdmin(adminId: Types.ObjectId, page: number, limit: number) {
+    const filter: QueryFilter<Activity> = {
+      $or: [
+        { admin: adminId },
+        { entityType: ActivityEntityEnum.ADMIN, entityId: adminId },
+      ],
+    };
+    const [count, rows] = await Promise.all([
+      this.activities.countDocuments(filter).exec(),
+      this.activities
+        .find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean()
+        .exec(),
+    ]);
+    const totalPages = Math.ceil(count / limit);
+    return {
+      count,
+      limit,
+      totalPages,
+      nextPage: page + 1 > totalPages ? null : page + 1,
+      currentPage: page,
+      foundItems: rows.map((row) => ({
+        id: row._id,
+        type: row.type,
+        activity: ACTIVITY_TYPES[row.type].title,
+        details: row.subDescription
+          ? `${row.description} - ${row.subDescription}`
+          : row.description,
+        status: row.status ?? null,
+        entityType: row.entityType,
+        entityId: row.entityId,
+        createdAt: (row as { createdAt?: Date }).createdAt,
+      })),
+    };
   }
 
   /** Newest first, with the tab, filters and search applied. */

@@ -28,6 +28,15 @@ export enum ActivityTypeEnum {
   CUSTOMER_REACTIVATED = 'CUSTOMER_REACTIVATED',
   CUSTOMER_DELETED = 'CUSTOMER_DELETED',
   CUSTOMER_NUDGED = 'CUSTOMER_NUDGED',
+  TEAM_MEMBER_INVITED = 'TEAM_MEMBER_INVITED',
+  TEAM_MEMBER_JOINED = 'TEAM_MEMBER_JOINED',
+  TEAM_MEMBER_UPDATED = 'TEAM_MEMBER_UPDATED',
+  TEAM_MEMBER_DEACTIVATED = 'TEAM_MEMBER_DEACTIVATED',
+  TEAM_MEMBER_REACTIVATED = 'TEAM_MEMBER_REACTIVATED',
+  TEAM_MEMBER_DELETED = 'TEAM_MEMBER_DELETED',
+  ROLE_CREATED = 'ROLE_CREATED',
+  ROLE_UPDATED = 'ROLE_UPDATED',
+  ROLE_DELETED = 'ROLE_DELETED',
 }
 
 export enum ActivityEntityEnum {
@@ -36,6 +45,8 @@ export enum ActivityEntityEnum {
   BILLBOARD = 'Billboard',
   MEDIA_PARTNER = 'MediaPartner',
   CUSTOMER = 'User',
+  ADMIN = 'Admin',
+  ADMIN_ROLE = 'AdminRole',
 }
 
 /** Each type's tab and the label shown in the Activity column. */
@@ -126,5 +137,41 @@ export const ACTIVITY_TYPES: Record<
   [ActivityTypeEnum.CUSTOMER_NUDGED]: {
     category: ActivityCategoryEnum.OTHER,
     title: 'Customer nudged',
+  },
+  [ActivityTypeEnum.TEAM_MEMBER_INVITED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Team member invited',
+  },
+  [ActivityTypeEnum.TEAM_MEMBER_JOINED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Team member joined',
+  },
+  [ActivityTypeEnum.TEAM_MEMBER_UPDATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Team member details updated',
+  },
+  [ActivityTypeEnum.TEAM_MEMBER_DEACTIVATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Team member deactivated',
+  },
+  [ActivityTypeEnum.TEAM_MEMBER_REACTIVATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Team member activated',
+  },
+  [ActivityTypeEnum.TEAM_MEMBER_DELETED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Team member deleted',
+  },
+  [ActivityTypeEnum.ROLE_CREATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Role created',
+  },
+  [ActivityTypeEnum.ROLE_UPDATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Role updated',
+  },
+  [ActivityTypeEnum.ROLE_DELETED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Role deleted',
   },
 };

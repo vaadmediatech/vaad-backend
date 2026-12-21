@@ -53,6 +53,15 @@ import { AdminService } from 'src/admin/service/admin.service';
 import { addCookieResponse } from '../helper/add-cookies.helper';
 import type { Response } from 'express';
 import { ApiAuth } from '@app/util/swagger/api-docs.decorators';
+import { TeamService } from 'src/admin/service/team.service';
+import {
+  AcceptInvitationDto,
+  InvitationTokenDto,
+} from 'src/admin/dto/settings.dto';
+import { INVALID_INVITE_LINK } from 'src/admin/enum/admin-access.enum';
+import { invitationExample } from 'src/admin/docs/settings.examples';
+import { isSuperAdmin } from 'src/admin/schema/admin.schema';
+import { AnyAdmin } from 'src/admin/admin-context';
 
 const role = RolesEnum.ADMIN;
 
@@ -86,6 +95,7 @@ export class AdminAuthController {
     private readonly otpService: OtpService,
     private readonly configService: ConfigService,
     private readonly passwordReset: PasswordResetService,
+    private readonly teamService: TeamService,
   ) {
     this.FRONTEND_ADMIN_BASEURL = configService.getOrThrow(
       'FRONTEND_ADMIN_BASEURL',
@@ -93,11 +103,12 @@ export class AdminAuthController {
   }
 
   @Post('create')
+  @AnyAdmin()
   @ApiAuth()
   @ApiOperation({
     summary: 'Create an admin',
     description:
-      'Admin token only. Creates the admin with a starting password and returns a verify link to {FRONTEND_ADMIN_BASEURL}/auth/verify-email?data=<base64 {token, email}>. No email is sent yet: pass the link to the new admin. Their verify page sends the token and email to POST /auth/admins/generate-tokens (verifies and logs them in). Until then their login answers 403. 409 if the email is already used.',
+      'Super Admin token only (team members get 403: invite them from Settings with POST /settings/team-members instead). Creates a Super Admin with a starting password and returns a verify link to {FRONTEND_ADMIN_BASEURL}/auth/verify-email?data=<base64 {token, email}>. No email is sent yet: pass the link to the new admin. Their verify page sends the token and email to POST /auth/admins/generate-tokens (verifies and logs them in). Until then their login answers 403. 409 if the email is already used.',
   })
   @ApiCreatedResponse({
     description:
@@ -129,13 +140,26 @@ export class AdminAuthController {
     @Body() { password, ...signUpData }: CreateAdminDto,
     @Token() token: TokenDto,
   ) {
-    // Only an admin may create another admin.
+    // Only an admin may create another admin, and this makes a Super
+    // Admin: only Super Admins may do it.
     if (token?.data?.role !== role) {
       throw new ForbiddenException('Admin access required');
     }
+    const requester = await this.adminService.AdminModel.findById(
+      token.identifier,
+    )
+      .select('superAdmin role')
+      .lean()
+      .exec();
+    if (!isSuperAdmin(requester)) {
+      throw new ForbiddenException('Only a Super Admin can add Super Admins');
+    }
     const session = await this.adminService.AdminModel.startSession();
     return session.withTransaction(async () => {
-      const user = await this.adminService.createUser(signUpData, session);
+      const user = await this.adminService.createUser(
+        { ...signUpData, superAdmin: true },
+        session,
+      );
 
       await this.authService.signUp(user._id.toString(), password);
 
@@ -218,7 +242,73 @@ export class AdminAuthController {
     if (user.status !== UserStatusEnum.ACTIVE) {
       throw new ForbiddenException('This account has been deactivated');
     }
+    await this.adminService.AdminModel.updateOne(
+      { _id: user._id },
+      { $set: { lastActiveAt: new Date() } },
+      { timestamps: false },
+    ).exec();
     addCookieResponse(response, tokens, { profile: user });
+  }
+
+  @Post('/invitations/details')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Accept invitation page: who it is for',
+    description:
+      'No login needed. The invitation link is {FRONTEND_ADMIN_BASEURL}/auth/accept-invite?data=<base64 JSON>; decode data to get { token } and send it. Returns the invited email, name and role, to show on the set-password page. 401 if the link is unknown, used, expired, or the member was deleted.',
+  })
+  @ApiOk('The invitation', invitationExample)
+  @ApiBadRequest('token should not be empty')
+  @ApiUnauthorizedResponse({
+    description: INVALID_INVITE_LINK,
+    schema: {
+      example: {
+        statusCode: 401,
+        message: INVALID_INVITE_LINK,
+        error: 'Unauthorized',
+      },
+    },
+  })
+  invitationDetails(
+    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    { token }: InvitationTokenDto,
+  ) {
+    return this.teamService.invitation(token);
+  }
+
+  @Post('/invitations/accept')
+  @ApiOperation({
+    summary: 'Accept invitation: set password and sign in',
+    description:
+      'No login needed. Send the token from the invitation link and the password they chose. The member becomes ACTIVE and is signed in: answers like login ({ status, data: { profile, tokens } }, and sets the cookies). The link works once. ' +
+      PASSWORD_RULES,
+  })
+  @ApiCreatedResponse({
+    description: 'Joined and signed in',
+    schema: { example: adminSessionExample },
+  })
+  @ApiBadRequest('password is not strong enough', 'token should not be empty')
+  @ApiUnauthorizedResponse({
+    description: INVALID_INVITE_LINK,
+    schema: {
+      example: {
+        statusCode: 401,
+        message: INVALID_INVITE_LINK,
+        error: 'Unauthorized',
+      },
+    },
+  })
+  async acceptInvitation(
+    @Res() response: Response,
+    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    { token, password }: AcceptInvitationDto,
+  ) {
+    const member = await this.teamService.accept(token, password);
+    const tokens = await this.authService.generateTokens(
+      member._id.toString(),
+      { email: member.email, role },
+    );
+    addCookieResponse(response, tokens, { profile: member });
   }
 
   @Post('/forget-password')

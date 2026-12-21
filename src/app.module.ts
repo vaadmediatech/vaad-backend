@@ -127,6 +127,14 @@ export class AppModule implements NestModule {
         { path: '/auth/admins/forget-password', method: RequestMethod.POST },
         // Uses the emailed reset token instead of a login.
         { path: '/auth/admins/reset-password', method: RequestMethod.POST },
+        {
+          path: '/auth/admins/invitations/details',
+          method: RequestMethod.POST,
+        },
+        {
+          path: '/auth/admins/invitations/accept',
+          method: RequestMethod.POST,
+        },
         { path: '/auth/admins/refresh-tokens', method: RequestMethod.POST },
         //
         { path: '/requests/media-plans', method: RequestMethod.POST },

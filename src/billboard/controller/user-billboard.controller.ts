@@ -1,3 +1,4 @@
+import { AnyAdmin } from 'src/admin/admin-context';
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import {
   ApiOperation,
@@ -29,6 +30,7 @@ import {
 } from '../docs/billboard.examples';
 
 @ApiTags('Billboards')
+@AnyAdmin()
 @Controller('billboards')
 export class BillboardController {
   constructor(

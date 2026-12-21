@@ -40,8 +40,14 @@ export class Activity {
   /** Who it concerns or who did it, when known. */
   @Prop({ type: SchemaTypes.ObjectId, ref: 'User' })
   actor?: Types.ObjectId;
+
+  /** The team member whose request it happened in, if any. */
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'Admin' })
+  admin?: Types.ObjectId;
 }
 
 export const ActivitySchema = SchemaFactory.createForClass(Activity);
 ActivitySchema.index({ createdAt: -1, _id: -1 });
 ActivitySchema.index({ category: 1, createdAt: -1 });
+ActivitySchema.index({ admin: 1, createdAt: -1 });
+ActivitySchema.index({ entityType: 1, entityId: 1, createdAt: -1 });

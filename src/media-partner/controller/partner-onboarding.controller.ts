@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Body,
   Controller,
@@ -80,6 +82,7 @@ const EDIT_ERRORS = [
 
 @ApiTags('Media Partner Registration')
 @ApiAuth()
+@AdminSection(AdminSectionEnum.MEDIA_PARTNERS)
 @Controller('media-partners')
 export class PartnerOnboardingController {
   constructor(private readonly service: PartnerOnboardingService) {}

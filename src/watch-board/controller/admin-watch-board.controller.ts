@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Controller,
   Delete,
@@ -46,6 +48,7 @@ const CUSTOMER_PARAM = {
 
 @ApiTags('Admin Watch Billboards')
 @ApiAdminAuth()
+@AdminSection(AdminSectionEnum.WATCH_BOARD)
 @Controller('watch-boards/admins')
 export class AdminWatchBoardController {
   constructor(private readonly service: WatchBoardService) {}

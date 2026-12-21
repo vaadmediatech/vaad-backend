@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Body,
   Controller,
@@ -47,6 +49,7 @@ const strictBody = new ValidationPipe({
 
 @ApiTags('Admin Media Partner IDs')
 @ApiAdminAuth()
+@AdminSection(AdminSectionEnum.BOARDS)
 @Controller('media-partner-ids/admins')
 export class MediaPartnerIdController {
   constructor(private readonly service: MediaPartnerIdService) {}

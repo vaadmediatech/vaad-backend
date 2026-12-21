@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Controller,
   ForbiddenException,
@@ -30,6 +32,7 @@ import {
 
 @ApiTags('Admin Dashboard')
 @ApiAdminAuth()
+@AdminSection(AdminSectionEnum.DASHBOARD)
 @Controller('dashboard/admins')
 export class AdminDashboardController {
   constructor(

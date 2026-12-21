@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Body,
   Controller,
@@ -68,6 +70,7 @@ export const PARTNER_REASONS = {
 @ApiTags('Admin Media Partners')
 @ApiAuth()
 @ApiAdminOnly()
+@AdminSection(AdminSectionEnum.MEDIA_PARTNERS)
 @Controller('media-partners/admins')
 export class PartnerAdminController {
   constructor(private readonly service: PartnerAdminService) {}

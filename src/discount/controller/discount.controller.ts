@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Body,
   Controller,
@@ -46,6 +48,7 @@ const strictBody = new ValidationPipe({
 
 @ApiTags('Admin Discounts')
 @ApiAdminAuth()
+@AdminSection(AdminSectionEnum.BOARDS)
 @Controller('discounts/admins')
 export class DiscountController {
   constructor(private readonly service: DiscountService) {}

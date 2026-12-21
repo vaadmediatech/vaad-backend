@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import {
   Body,
   Controller,
@@ -43,6 +45,7 @@ import { RefundService } from '../service/refund.service';
 
 @ApiTags('Admin Transactions')
 @ApiAdminAuth()
+@AdminSection(AdminSectionEnum.TRANSACTIONS)
 @Controller('transactions/admins')
 export class AdminTransactionController {
   constructor(

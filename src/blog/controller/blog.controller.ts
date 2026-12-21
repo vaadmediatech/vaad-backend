@@ -1,3 +1,5 @@
+import { AdminSection } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
 import { CommentService } from './../service/comment.service';
 import {
   Body,
@@ -40,6 +42,7 @@ const BLOG_ID_PARAM = {
 };
 
 @ApiTags('Blogs')
+@AdminSection(AdminSectionEnum.BLOG)
 @Controller('blogs')
 export class BlogController {
   constructor(
