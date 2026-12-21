@@ -23,7 +23,13 @@ import {
 
 /** Paging for the Booking history and Payment history tables. */
 export class CustomerPageDto {
-  @ApiPropertyOptional({ default: 5, minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({
+    default: 5,
+    minimum: 1,
+    maximum: 100,
+    example: 5,
+    description: 'Rows per page',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -31,7 +37,12 @@ export class CustomerPageDto {
   @Max(100)
   limit: number = 5;
 
-  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @ApiPropertyOptional({
+    default: 1,
+    minimum: 1,
+    example: 1,
+    description: 'Page number',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -83,7 +94,13 @@ export class CustomerFilterDto {
 
 /** The Customers table. */
 export class CustomerListDto extends CustomerFilterDto {
-  @ApiPropertyOptional({ default: 10, minimum: 1, maximum: 100 })
+  @ApiPropertyOptional({
+    default: 10,
+    minimum: 1,
+    maximum: 100,
+    example: 10,
+    description: 'Rows per page (Show 10 entries)',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -91,7 +108,12 @@ export class CustomerListDto extends CustomerFilterDto {
   @Max(100)
   limit: number = 10;
 
-  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @ApiPropertyOptional({
+    default: 1,
+    minimum: 1,
+    example: 1,
+    description: 'Page number',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()

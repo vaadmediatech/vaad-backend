@@ -29,6 +29,7 @@ import {
   ApiBadRequest,
   ApiConflict,
   ApiCreatedExamples,
+  ApiForbidden,
   ApiNotFound,
   ApiOk,
   ApiOkExamples,
@@ -59,6 +60,8 @@ import {
   customerSignupsExample,
   customerStatsExample,
   customerViewExample,
+  emptyCustomerListExample,
+  emptyCustomerStatsExample,
 } from '../docs/customer.examples';
 import {
   AdminUpdateCustomerDto,
@@ -102,6 +105,23 @@ const CUSTOMER_ID_PARAM = {
   example: '6b0d5cf101f96dedc4985bdd',
 };
 
+const READ_403 = [
+  'Admin access required: signed in, but not as an admin',
+  'This account has been deactivated: the admin was deactivated after signing in',
+  "Your role does not give access to Customers: the team member's role has no Customers access (Super Admins have it)",
+];
+const WRITE_403 = [
+  ...READ_403,
+  'Your role can only view Customers: this change needs MANAGE',
+];
+const RANGE_ERROR =
+  'range must be one of the following values: all, last7days, last30days';
+const PAGE_ERRORS = [
+  'limit must not be greater than 100',
+  'limit must not be less than 1',
+  'page must not be less than 1',
+];
+
 @ApiTags('Admin Customers')
 @ApiAdminAuth()
 @AdminSection(AdminSectionEnum.CUSTOMERS)
@@ -118,7 +138,11 @@ export class AdminCustomerController {
     description:
       'Each card is { value, lastWeekValue, changePercent } ("Compared to last week"; changePercent is null when last week was 0, show "--%"). Deleted customers are not counted.\n\n- totalCustomers: every customer account.\n- activeCustomers: status ACTIVE.\n- inactiveCustomers: the rest (DEACTIVATED, or AWAITING_EMAIL_VERIFICATION: signed up but never verified their email).\n- newThisMonth: joined since the 1st of this month (Lagos); last week\'s figure is the same count as it stood 7 days ago.',
   })
-  @ApiOk('The four cards', customerStatsExample)
+  @ApiOkExamples('The four cards', {
+    filled: { summary: 'With customers', value: customerStatsExample },
+    empty: { summary: 'No customers yet', value: emptyCustomerStatsExample },
+  })
+  @ApiForbidden(...READ_403)
   stats(@Token() token: TokenDto) {
     this.requireAdmin(token);
     return this.admin.getStats();
@@ -134,6 +158,7 @@ export class AdminCustomerController {
   @ApiBadRequest(
     'period must be one of the following values: week, month, year',
   )
+  @ApiForbidden(...READ_403)
   signups(@Token() token: TokenDto, @Query() dto: SignupChartDto) {
     this.requireAdmin(token);
     return this.admin.getSignups(dto.period);
@@ -146,6 +171,7 @@ export class AdminCustomerController {
       'Send value as reason to PATCH /customers/admins/{id}/deactivate. CUSTOM (needsNote) opens the text box: send what is typed as note.',
   })
   @ApiOk('The reasons', DEACTIVATION_REASONS)
+  @ApiForbidden(...READ_403)
   reasons(@Token() token: TokenDto) {
     this.requireAdmin(token);
     return DEACTIVATION_REASONS;
@@ -157,11 +183,17 @@ export class AdminCustomerController {
     description:
       'Newest first. Columns: name (Customer Name, null if never set), email, phoneNumber, totalBookings (every booking, any status), dateJoined, status (ACTIVE shows Active, DEACTIVATED shows Deactivated, AWAITING_EMAIL_VERIFICATION is a customer who has not verified their email yet). Eye: GET /customers/admins/{customerId}. Search: name, email or phone. Filter: status, and date joined (range, or from/to). Deleted customers are not listed. count 0 with no filters is the empty state.',
   })
-  @ApiOk('One page of customers', customerListExample)
+  @ApiOkExamples('One page of customers', {
+    filled: { summary: 'A page', value: customerListExample },
+    empty: { summary: 'No customers yet', value: emptyCustomerListExample },
+  })
   @ApiBadRequest(
     'from must be on or before to',
     'status must be one of the following values: ACTIVE, DEACTIVATED, AWAITING_EMAIL_VERIFICATION',
+    RANGE_ERROR,
+    ...PAGE_ERRORS,
   )
+  @ApiForbidden(...READ_403)
   list(@Token() token: TokenDto, @Query() dto: CustomerListDto) {
     this.requireAdmin(token);
     return this.admin.list(dto);
@@ -175,12 +207,24 @@ export class AdminCustomerController {
   })
   @ApiProduces('text/csv')
   @ApiOkResponse({
-    description: 'The CSV file (Content-Disposition: attachment)',
+    description:
+      'The CSV file. Headers: Content-Type text/csv; charset=utf-8, and Content-Disposition attachment; filename="customers-YYYYMMDD.csv" (the Lagos date of the download). An empty result is the header row only.',
+    headers: {
+      'Content-Disposition': {
+        description: 'attachment; filename="customers-20261221.csv"',
+        schema: { type: 'string' },
+      },
+    },
     content: {
       'text/csv': { schema: { type: 'string' }, example: customerCsvExample },
     },
   })
-  @ApiBadRequest('from must be on or before to')
+  @ApiBadRequest(
+    'from must be on or before to',
+    'status must be one of the following values: ACTIVE, DEACTIVATED, AWAITING_EMAIL_VERIFICATION',
+    RANGE_ERROR,
+  )
+  @ApiForbidden(...READ_403)
   async export(@Token() token: TokenDto, @Query() dto: CustomerFilterDto) {
     this.requireAdmin(token);
     const csv = await this.admin.exportCsv(dto);
@@ -220,6 +264,7 @@ export class AdminCustomerController {
   )
   @ApiNotFound('Customer not found')
   @ApiConflict('Another account already uses this email')
+  @ApiForbidden(...WRITE_403)
   update(
     @Token() token: TokenDto,
     @Param('id') id: string,
@@ -262,6 +307,7 @@ export class AdminCustomerController {
     'reason must be one of the following values: CUSTOMER_REQUESTED, POLICY_VIOLATION, INACTIVE_ACCOUNT, CUSTOM',
   )
   @ApiNotFound('Customer not found')
+  @ApiForbidden(...WRITE_403)
   deactivate(
     @Token() token: TokenDto,
     @Param('id') id: string,
@@ -287,6 +333,7 @@ export class AdminCustomerController {
   })
   @ApiBadRequest('This account is not deactivated')
   @ApiNotFound('Customer not found')
+  @ApiForbidden(...WRITE_403)
   reactivate(@Token() token: TokenDto, @Param('id') id: string) {
     this.requireAdmin(token);
     return this.admin.reactivate(id, token.identifier);
@@ -318,6 +365,7 @@ export class AdminCustomerController {
     },
   })
   @ApiNotFound('Customer not found')
+  @ApiForbidden(...READ_403)
   nudgeOptions(@Token() token: TokenDto, @Param('id') id: string) {
     this.requireAdmin(token);
     return this.admin.nudgeOptions(id);
@@ -372,6 +420,7 @@ export class AdminCustomerController {
     'This customer was just nudged or changed by someone else. Reload and try again',
   )
   @ApiNotFound('Customer not found')
+  @ApiForbidden(...WRITE_403)
   nudge(
     @Token() token: TokenDto,
     @Param('id') id: string,
@@ -393,6 +442,7 @@ export class AdminCustomerController {
   @ApiConflict(
     'This customer has active or upcoming bookings. Cancel them or wait until they end before deleting the customer.',
   )
+  @ApiForbidden(...WRITE_403)
   remove(@Token() token: TokenDto, @Param('id') id: string) {
     this.requireAdmin(token);
     return this.admin.remove(id, token.identifier);
@@ -417,6 +467,7 @@ export class AdminCustomerController {
     },
   })
   @ApiNotFound('Customer not found')
+  @ApiForbidden(...READ_403)
   getProfile(@Token() token: TokenDto, @Param('id') id: string) {
     this.requireAdmin(token);
     return this.service.getProfile(id);
@@ -426,7 +477,7 @@ export class AdminCustomerController {
   @ApiOperation({
     summary: 'Details: Booking history',
     description:
-      'Newest first, 5 a page by default (the Show dropdown sets limit).\n\n- Booking ID: reference.\n- Billboard: billboard.name (null if the board was deleted).\n- Campaign Period: startDate to endDate (endDate worked out from durationInMonths if not saved).\n- Status: show deploymentStatus once set (AWAITING_DEPLOYMENT, DISPATCH_TO_SITE, INSTALLATION_ONGOING, LIVE, COMPLETED), else bookingStatus (PENDING, CHECKING, RESERVED, CONFIRMED, CANCELLED).\n- Eye: GET /orders/admins/bookings/{bookingId}.',
+      'Newest first, 5 a page by default (the Show dropdown sets limit).\n\n- Booking ID: reference.\n- Billboard: billboard.name (null if the board was deleted).\n- Campaign Period: startDate to endDate (endDate worked out from durationInMonths if not saved).\n- Status: show deploymentStatus once set (AWAITING_DEPLOYMENT, DISPATCH_TO_SITE, INSTALLATION_ONGOING, LIVE, MONITORING, COMPLETED), else bookingStatus (PENDING, CHECKING, RESERVED, CONFIRMED, CANCELLED).\n- Eye: GET /orders/admins/bookings/{bookingId}.',
   })
   @ApiParam(HISTORY_ID_PARAM)
   @ApiOk('One page of bookings', customerBookingsExample)
@@ -436,6 +487,7 @@ export class AdminCustomerController {
     'page must be an integer number',
   )
   @ApiNotFound('Customer not found')
+  @ApiForbidden(...READ_403)
   getBookings(
     @Token() token: TokenDto,
     @Param('id') id: string,
@@ -459,6 +511,7 @@ export class AdminCustomerController {
     'page must be an integer number',
   )
   @ApiNotFound('Customer not found')
+  @ApiForbidden(...READ_403)
   getPayments(
     @Token() token: TokenDto,
     @Param('id') id: string,

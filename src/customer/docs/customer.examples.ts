@@ -329,3 +329,19 @@ export const customerNudgedCustomExample = {
     'We have new LED boards on Admiralty Way. Reply if you want a quote.',
   subject: 'A message from the VAAD team',
 };
+
+export const emptyCustomerStatsExample = {
+  totalCustomers: { value: 0, lastWeekValue: 0, changePercent: null },
+  activeCustomers: { value: 0, lastWeekValue: 0, changePercent: null },
+  inactiveCustomers: { value: 0, lastWeekValue: 0, changePercent: null },
+  newThisMonth: { value: 0, lastWeekValue: 0, changePercent: null },
+};
+
+export const emptyCustomerListExample = {
+  count: 0,
+  limit: 10,
+  totalPages: 0,
+  currentPage: 1,
+  nextPage: null,
+  foundItems: [],
+};
