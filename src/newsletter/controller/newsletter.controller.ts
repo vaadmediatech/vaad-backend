@@ -6,15 +6,10 @@ import {
   ApiBadRequest,
   ApiCreated,
 } from '@app/util/swagger/api-docs.decorators';
-
-const subscriber = {
-  _id: '6b2a31c09e1d4a3b2c1d0f20',
-  email: 'ada@example.com',
-  active: true,
-  createdAt: '2026-12-18T10:00:00.000Z',
-  updatedAt: '2026-12-18T10:00:00.000Z',
-  __v: 0,
-};
+import {
+  subscriberExample,
+  unsubscribedExample,
+} from '../docs/newsletter.examples';
 
 @ApiTags('Newsletters')
 @Controller('newsletters')
@@ -25,9 +20,9 @@ export class NewsletterController {
   @ApiOperation({
     summary: 'Subscribe to the newsletter',
     description:
-      'No login needed. The email is saved in lower case. Joining twice is fine: it returns the same subscriber.',
+      'No login needed. The email is saved in lower case. Joining twice is fine: it returns the same subscriber. Someone who unsubscribed is active again, with a new subscribedAt.',
   })
-  @ApiCreated('The subscriber', subscriber)
+  @ApiCreated('The subscriber', subscriberExample)
   @ApiBadRequest('email must be an email')
   joinNewsletter(@Body() { email }: JoinNewsletterDTO) {
     return this.newsletterService.joinNewsletter(email);
@@ -37,9 +32,9 @@ export class NewsletterController {
   @ApiOperation({
     summary: 'Unsubscribe from the newsletter',
     description:
-      'No login needed. Removes the email. Returns the removed subscriber, or an empty body (null) if the email was not subscribed.',
+      'No login needed. Sets active to false: the admin Subscribers page shows them as Expired. Returns the subscriber, or an empty body (null) if the email was never subscribed.',
   })
-  @ApiCreated('The removed subscriber (or null)', subscriber)
+  @ApiCreated('The subscriber, now inactive (or null)', unsubscribedExample)
   @ApiBadRequest('email must be an email')
   leaveNewsletter(@Body() { email }: JoinNewsletterDTO) {
     return this.newsletterService.leaveNewsletter(email);
