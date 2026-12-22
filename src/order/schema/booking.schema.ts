@@ -8,6 +8,10 @@ import {
   DeploymentStatusEnum,
   OrderStatusEnum,
 } from '../enum/order.enum';
+import {
+  AmountTypeEnum,
+  CommissionBaseEnum,
+} from 'src/pricing/enum/pricing.enum';
 
 /** One move to a deployment stage: the tracker's date for that stage. */
 @Schema({ _id: false })
@@ -21,6 +25,27 @@ export class DeploymentStageEntry {
 
 export const DeploymentStageEntrySchema =
   SchemaFactory.createForClass(DeploymentStageEntry);
+
+/** The commission settings a booking was charged with. */
+@Schema({ _id: false })
+export class BookingCommissionRule {
+  @Prop({ type: String, enum: AmountTypeEnum, required: true })
+  commissionType: AmountTypeEnum;
+
+  @Prop({ required: true })
+  rate: number;
+
+  @Prop({ type: String, enum: CommissionBaseEnum, required: true })
+  calculatedOn: CommissionBaseEnum;
+
+  /** false: the board's partner was not among the selected partners. */
+  @Prop({ required: true })
+  applied: boolean;
+}
+
+export const BookingCommissionSchema = SchemaFactory.createForClass(
+  BookingCommissionRule,
+);
 
 @Schema({ timestamps: true })
 export class Booking {
@@ -75,6 +100,30 @@ export class Booking {
   /** pricePerMonth × durationInMonths. */
   @Prop()
   amount?: number;
+
+  /** The board's normal price per month when booked, before discounts. */
+  @Prop()
+  listPricePerMonth?: number;
+
+  /**
+   * The platform's booking commission, worked out when the booking was
+   * placed with the Commission Configuration of that time (kept, so later
+   * changes don't alter it). Missing on bookings from before commissions.
+   */
+  @Prop({ type: BookingCommissionSchema })
+  commissionRule?: BookingCommissionRule;
+
+  /** What the commission was worked out on, in naira. */
+  @Prop()
+  commissionBase?: number;
+
+  /** The platform's commission, in naira. */
+  @Prop()
+  commission?: number;
+
+  /** What the media partner keeps: amount minus commission. */
+  @Prop()
+  partnerEarning?: number;
 
   /**
    * The customer had booked this board before (not counting cancelled

@@ -37,6 +37,10 @@ export enum ActivityTypeEnum {
   ROLE_CREATED = 'ROLE_CREATED',
   ROLE_UPDATED = 'ROLE_UPDATED',
   ROLE_DELETED = 'ROLE_DELETED',
+  CHECKOUT_FEE_UPDATED = 'CHECKOUT_FEE_UPDATED',
+  BOOKING_COMMISSION_UPDATED = 'BOOKING_COMMISSION_UPDATED',
+  REFERRAL_REWARD_UPDATED = 'REFERRAL_REWARD_UPDATED',
+  REFERRAL_REWARD_EARNED = 'REFERRAL_REWARD_EARNED',
 }
 
 export enum ActivityEntityEnum {
@@ -47,6 +51,8 @@ export enum ActivityEntityEnum {
   CUSTOMER = 'User',
   ADMIN = 'Admin',
   ADMIN_ROLE = 'AdminRole',
+  PRICING_SETTINGS = 'PricingSettings',
+  REFERRAL_REWARD = 'ReferralReward',
 }
 
 /** Each type's tab and the label shown in the Activity column. */
@@ -173,5 +179,21 @@ export const ACTIVITY_TYPES: Record<
   [ActivityTypeEnum.ROLE_DELETED]: {
     category: ActivityCategoryEnum.OTHER,
     title: 'Role deleted',
+  },
+  [ActivityTypeEnum.CHECKOUT_FEE_UPDATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Checkout fee updated',
+  },
+  [ActivityTypeEnum.BOOKING_COMMISSION_UPDATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Booking commission updated',
+  },
+  [ActivityTypeEnum.REFERRAL_REWARD_UPDATED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'Referral rewards updated',
+  },
+  [ActivityTypeEnum.REFERRAL_REWARD_EARNED]: {
+    category: ActivityCategoryEnum.PAYMENT,
+    title: 'Referral reward earned',
   },
 };

@@ -1,9 +1,10 @@
-import { ApiProperty, PickType } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
 import {
   Equals,
   IsBoolean,
   IsEmail,
   IsNotEmpty,
+  IsOptional,
   IsString,
   IsStrongPassword,
   MaxLength,
@@ -47,6 +48,16 @@ export class UserSingUpDto {
   @IsNotEmpty()
   @IsBoolean()
   termsAndCondition: boolean;
+
+  @ApiPropertyOptional({
+    example: 'K7QX2MPA',
+    description:
+      "Optional: the referral code of the customer who invited them (GET /referrals/me), e.g. from a ?ref= link. That customer earns the referral reward when this one pays. 400 if the code doesn't exist.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  referralCode?: string;
 }
 
 export class ForgetPasswordDto extends PickType(UserSingUpDto, [

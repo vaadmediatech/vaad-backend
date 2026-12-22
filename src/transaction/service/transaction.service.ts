@@ -22,6 +22,7 @@ import { Order } from 'src/order/schema/order.schema';
 import { methodOf, TransactionStatusEnum } from '../enum/transaction.enum';
 import { Transaction, TransactionDocument } from '../schema/transaction.schema';
 import { PaystackRefund, RefundService } from './refund.service';
+import { ReferralService } from 'src/pricing/service/referral.service';
 
 /** The part of Paystack's transaction object we use (verify and webhook). */
 export interface PaystackCharge {
@@ -55,6 +56,7 @@ export class TransactionService {
     private readonly activityService: ActivityService,
     private readonly configService: ConfigService,
     private readonly refundService: RefundService,
+    private readonly referralService: ReferralService,
   ) {}
 
   /**
@@ -228,6 +230,12 @@ export class TransactionService {
         entityType: ActivityEntityEnum.ORDER,
         entityId: paid.order,
         actor: paid.user,
+      });
+      // The referrer's reward, if the customer was referred (never throws).
+      await this.referralService.rewardForPaidOrder({
+        orderId: paid.order,
+        userId: paid.user,
+        transactionId: paid._id,
       });
       return paid;
     }

@@ -1,3 +1,4 @@
+import type { ReferralService } from 'src/pricing/service/referral.service';
 import { ConfigService } from '@nestjs/config';
 import type { Queue } from 'bullmq';
 import { AuthService } from '@app/util';
@@ -42,6 +43,9 @@ function signUpIn(nodeEnv: string) {
       },
     } as unknown as Queue,
     {} as PasswordResetService,
+    {
+      referrerOf: () => Promise.resolve(undefined),
+    } as unknown as ReferralService,
   );
   const result = controller.userSignUp({
     fullName: 'Ada Obi',

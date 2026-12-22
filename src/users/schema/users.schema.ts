@@ -71,8 +71,24 @@ export class User {
   @Prop({ type: Number, default: 0 })
   nudgeCount?: number;
 
+  /** This customer's code to share; made the first time it is asked for. */
+  @Prop({ type: String, uppercase: true, trim: true })
+  referralCode?: string;
+
+  /** The customer whose referral code this one signed up with. */
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'User' })
+  referredBy?: Types.ObjectId;
+
   createdAt?: Date;
   updatedAt?: Date;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);
+UserSchema.index(
+  { referralCode: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { referralCode: { $type: 'string' } },
+  },
+);
+UserSchema.index({ referredBy: 1 }, { sparse: true });

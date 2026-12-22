@@ -42,6 +42,7 @@ import type { Response } from 'express';
 import { addCookieResponse } from '../helper/add-cookies.helper';
 import { Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
+import { ReferralService } from 'src/pricing/service/referral.service';
 import {
   ApiBadRequest,
   ApiConflict,
@@ -84,6 +85,7 @@ export class AuthController {
     private readonly userTemplateService: UserTemplateService,
     @InjectQueue('EMAIL_QUEUE') private readonly emailQueue: Queue,
     private readonly passwordReset: PasswordResetService,
+    private readonly referralService: ReferralService,
   ) {
     this.FRONTEND_USER_BASEURL = configService.getOrThrow(
       'FRONTEND_USER_BASEURL',
@@ -97,16 +99,26 @@ export class AuthController {
   @ApiOperation({
     summary: 'Sign up (create a customer account)',
     description:
-      'Creates the account and emails a verify link (valid 24 hours) to {FRONTEND_USER_BASEURL}/auth/verify-email?data=<base64 {token, email}>. That page sends the token and email to POST /auth/users/generate-tokens, which verifies the email and logs the customer in. Until then login answers 403. 409 if the email is already used. Outside production the response also has token and link, for testing; in production the link only comes by email.',
+      'Creates the account and emails a verify link (valid 24 hours) to {FRONTEND_USER_BASEURL}/auth/verify-email?data=<base64 {token, email}>. That page sends the token and email to POST /auth/users/generate-tokens, which verifies the email and logs the customer in. Until then login answers 403. 409 if the email is already used. Optional referralCode links the account to the customer who referred them (see GET /referrals/me); a code that does not exist is refused with 400 before anything is saved. Outside production the response also has token and link, for testing; in production the link only comes by email.',
   })
   @ApiCreatedExamples('The new account', customerSignUpExamples)
   @ApiConflict('An account with this email already exists')
-  @ApiBadRequest('password is not strong enough')
-  async userSignUp(@Body() { password, ...signUpData }: UserSingUpDto) {
+  @ApiBadRequest(
+    'password is not strong enough',
+    'This referral code is not valid',
+  )
+  async userSignUp(
+    @Body() { password, referralCode, ...signUpData }: UserSingUpDto,
+  ) {
+    // Checked before anything is saved: a wrong code stops the sign up.
+    const referredBy = await this.referralService.referrerOf(referralCode);
     const session = await this.userService.UserModel.startSession();
     const created = await session
       .withTransaction(async () => {
-        const user = await this.userService.createUser(signUpData, session);
+        const user = await this.userService.createUser(
+          { ...signUpData, ...(referredBy ? { referredBy } : {}) },
+          session,
+        );
         await this.authService.signUp(user._id.toString(), password);
         const token = randomDigits(10);
         await this.otpService.hashAndSaveOtp(

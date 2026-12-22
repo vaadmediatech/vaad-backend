@@ -3,6 +3,7 @@ import { SchemaTypes } from 'mongoose';
 import { randomDigits } from '@app/util';
 import { PaymentStatusEnum, PaymentType } from '../enum/payment.enum';
 import { Booking } from '../schema/booking.schema';
+import { FeePayerEnum } from 'src/pricing/enum/pricing.enum';
 
 @Schema({ _id: false })
 export class OrderBankAccount {
@@ -51,9 +52,20 @@ export class Order {
   @Prop()
   subtotal?: number;
 
-  /** SERVICE_FEE_RATE of the subtotal. */
+  /**
+   * The checkout fee the customer pays (Payment & Checkout Fees, as set
+   * when the order was placed); 0 when the platform absorbs it.
+   */
   @Prop()
   serviceFee?: number;
+
+  /** Who paid the checkout fee: CUSTOMER or PLATFORM. */
+  @Prop({ type: String, enum: FeePayerEnum })
+  serviceFeePaidBy?: FeePayerEnum;
+
+  /** The checkout fee the platform absorbed (not charged to the customer). */
+  @Prop()
+  absorbedServiceFee?: number;
 
   /** VAT_RATE of the subtotal. */
   @Prop()

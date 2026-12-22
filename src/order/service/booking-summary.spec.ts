@@ -1,3 +1,5 @@
+import { AmountTypeEnum, FeePayerEnum } from 'src/pricing/enum/pricing.enum';
+import { partnerLinksStub, pricingStub } from './pricing-stubs.spec-helper';
 import { FileService } from 'src/file/service/file.service';
 import { TransactionService } from 'src/transaction/service/transaction.service';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
@@ -63,18 +65,58 @@ function build(boards: unknown[], confirmed: unknown[] = []) {
       toReadableUrls: (urls: string[]) => Promise.resolve(urls),
       toStoredUrls: (urls: string[]) => urls,
     } as unknown as FileService,
+    pricingStub(),
+    partnerLinksStub(),
   );
   return { service, bookings };
 }
 
 describe('paymentTotals', () => {
-  it('adds a 10% service fee and 7.5% VAT on the subtotal', () => {
+  it('by default adds a 10% service fee and 7.5% VAT on the subtotal', () => {
     // The figures on the Payment Information design.
     expect(paymentTotals([25_703])).toEqual({
       subtotal: 25_703,
       serviceFee: 2_570.3,
+      serviceFeePaidBy: FeePayerEnum.CUSTOMER,
+      absorbedServiceFee: 0,
       vat: 1_927.73,
       total: 30_201.03,
+    });
+  });
+
+  const fee = {
+    enabled: true,
+    feeType: AmountTypeEnum.PERCENTAGE,
+    feeValue: 2.5,
+    paidBy: FeePayerEnum.CUSTOMER,
+    maxFee: null,
+  };
+
+  it('charges the checkout fee set, capped at the maximum fee', () => {
+    // The 2.5% / ₦600 design: 2.5% of ₦100,000 is ₦2,500, capped to ₦600.
+    expect(paymentTotals([100_000], { ...fee, maxFee: 600 })).toMatchObject({
+      serviceFee: 600,
+      total: 100_000 + 600 + 7_500,
+    });
+    expect(paymentTotals([100_000], fee)).toMatchObject({ serviceFee: 2_500 });
+  });
+
+  it('charges the customer nothing when the platform absorbs the fee', () => {
+    expect(
+      paymentTotals([100_000], { ...fee, paidBy: FeePayerEnum.PLATFORM }),
+    ).toMatchObject({
+      serviceFee: 0,
+      serviceFeePaidBy: FeePayerEnum.PLATFORM,
+      absorbedServiceFee: 2_500,
+      total: 107_500,
+    });
+  });
+
+  it('charges no fee when the checkout fee is off', () => {
+    expect(paymentTotals([100_000], { ...fee, enabled: false })).toMatchObject({
+      serviceFee: 0,
+      absorbedServiceFee: 0,
+      total: 107_500,
     });
   });
 });

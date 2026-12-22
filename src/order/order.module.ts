@@ -14,6 +14,7 @@ import { Booking, BookingSchema } from './schema/booking.schema';
 import { ActivityModule } from 'src/activity/activity.module';
 import { FileModule } from 'src/file/file.module';
 import { TransactionModule } from 'src/transaction/transaction.module';
+import { PricingModule } from 'src/pricing/pricing.module';
 import {
   Transaction,
   TransactionSchema,
@@ -51,6 +52,7 @@ import {
     ActivityModule,
     FileModule,
     TransactionModule,
+    PricingModule,
     MongooseModule.forFeature([
       { name: Order.name, schema: OrderSchema },
       // { name: Payment.name, schema: PaymentSchema },

@@ -49,7 +49,7 @@ export class OrderController {
   @ApiOperation({
     summary: 'Booking Summary page',
     description:
-      'Prices the boards sent (from the cart, or one board from Book Now) without saving anything. Returns { count, items: [{ billboardId, name, mediaType, location, photo, startDate, endDate, durationInMonths, pricePerMonth, amount }], subtotal, serviceFee, vat, total }. subtotal = sum of pricePerMonth x durationInMonths; serviceFee = 10% of subtotal; vat = 7.5% of subtotal; total = subtotal + serviceFee + vat. 400 if a board is repeated, not bookable, has no or a past start date, or is already confirmed for overlapping dates. 404 if a board does not exist.',
+      'Prices the boards sent (from the cart, or one board from Book Now) without saving anything. Returns { count, items: [{ billboardId, name, mediaType, location, photo, startDate, endDate, durationInMonths, pricePerMonth, amount }], subtotal, serviceFee, serviceFeePaidBy, absorbedServiceFee, vat, total }. subtotal = sum of pricePerMonth x durationInMonths; serviceFee = the checkout fee set on Settings > Payment & Checkout Fees (a percentage of subtotal, capped at the maximum fee if set, or a fixed amount; 0 when the fee is off or the platform absorbs it: serviceFeePaidBy PLATFORM, absorbedServiceFee shows it); vat = 7.5% of subtotal; total = subtotal + serviceFee + vat. Show the Service fee row only when serviceFee > 0. 400 if a board is repeated, not bookable, has no or a past start date, or is already confirmed for overlapping dates. 404 if a board does not exist.',
   })
   @ApiOk('Prices only; nothing is saved', bookingSummaryExample)
   @ApiBadRequest(
@@ -120,7 +120,7 @@ export class OrderController {
   @ApiOperation({
     summary: 'Book: save the order (Pay Later or Pay Now)',
     description:
-      'Runs the same checks as /orders/summary, saves the order and one booking per board (status PENDING), and removes those boards from the cart. Pay Now also returns paymentLink and paymentReference and saves a PENDING transaction; after paying, call GET /payments/verify?reference=<paymentReference>. totalAmount = subtotal + serviceFee (10% of subtotal) + vat (7.5% of subtotal). Returns the order with subtotal, serviceFee, vat, totalAmount and its bookings; documents are signed links that work for 1 hour.',
+      'Runs the same checks as /orders/summary, saves the order and one booking per board (status PENDING), and removes those boards from the cart. Pay Now also returns paymentLink and paymentReference and saves a PENDING transaction; after paying, call GET /payments/verify?reference=<paymentReference>. totalAmount = subtotal + serviceFee (the checkout fee, as on /orders/summary; kept with the order, so later fee changes do not alter it) + vat (7.5% of subtotal). Returns the order with subtotal, serviceFee, vat, totalAmount and its bookings; documents are signed links that work for 1 hour.',
   })
   @ApiCreatedExamples(
     'The saved order. Pay Now also has paymentLink: send the customer there.',

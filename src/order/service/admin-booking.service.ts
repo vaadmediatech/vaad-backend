@@ -331,6 +331,8 @@ export class AdminBookingService {
         status?: PaymentStatusEnum;
         subtotal?: number;
         serviceFee?: number;
+        serviceFeePaidBy?: string;
+        absorbedServiceFee?: number;
         vat?: number;
         totalAmount?: number;
         createdAt?: Date;
@@ -346,7 +348,7 @@ export class AdminBookingService {
       )
       .populate(
         'order',
-        'reference bookingRef brandName industry campaignObjective additionalInfo documents couponCode paymentType status subtotal serviceFee vat totalAmount createdAt',
+        'reference bookingRef brandName industry campaignObjective additionalInfo documents couponCode paymentType status subtotal serviceFee serviceFeePaidBy absorbedServiceFee vat totalAmount createdAt',
       )
       .lean<Populated>()
       .exec();
@@ -404,6 +406,20 @@ export class AdminBookingService {
       expiresInDays: expiresInDays(booking, now),
       pricePerMonth: booking.pricePerMonth ?? null,
       amount: booking.amount ?? null,
+      // The platform's Booking Commission, kept when the booking was placed;
+      // null for bookings from before commissions.
+      commission:
+        booking.commission == null
+          ? null
+          : {
+              base: booking.commissionBase ?? null,
+              amount: booking.commission,
+              partnerEarning: booking.partnerEarning ?? null,
+              commissionType: booking.commissionRule?.commissionType ?? null,
+              rate: booking.commissionRule?.rate ?? null,
+              calculatedOn: booking.commissionRule?.calculatedOn ?? null,
+              applied: booking.commissionRule?.applied ?? null,
+            },
       createdAt: booking.createdAt,
       customer: user
         ? {
@@ -447,6 +463,8 @@ export class AdminBookingService {
             paymentStatus: paymentStatusOf(order.status),
             subtotal: order.subtotal ?? null,
             serviceFee: order.serviceFee ?? null,
+            serviceFeePaidBy: order.serviceFeePaidBy ?? null,
+            absorbedServiceFee: order.absorbedServiceFee ?? null,
             vat: order.vat ?? null,
             totalAmount: order.totalAmount ?? null,
             otherBookings: otherBookings.map((other) => ({

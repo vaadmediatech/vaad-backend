@@ -1,3 +1,4 @@
+import { partnerLinksStub, pricingStub } from './pricing-stubs.spec-helper';
 import { FileService } from 'src/file/service/file.service';
 import { TransactionService } from 'src/transaction/service/transaction.service';
 import { CartService } from './cart.service';
@@ -47,6 +48,8 @@ describe('Order retrieval', () => {
           Promise.resolve(urls.map((url) => `${url}?signed=1`)),
         toStoredUrls: (urls: string[]) => urls,
       } as unknown as FileService,
+      pricingStub(),
+      partnerLinksStub(),
     );
   });
 
@@ -92,6 +95,33 @@ describe('Order retrieval', () => {
     expect((await service.getPayLaterOrders(userId))[0].documents).toEqual([
       `${url}?signed=1`,
     ]);
+  });
+
+  it("hides the platform's commission and absorbed fee from the customer", async () => {
+    const order = {
+      _id: id,
+      userId,
+      absorbedServiceFee: 2500,
+      bookings: [
+        {
+          amount: 100000,
+          commission: 10000,
+          commissionBase: 100000,
+          commissionRule: { rate: 10 },
+          partnerEarning: 90000,
+          listPricePerMonth: 100000,
+          mediaPartner: '507f1f77bcf86cd799439099',
+        },
+      ],
+    };
+    exec.mockResolvedValue({ toJSON: () => ({ ...order }) });
+
+    const shown = (await service.getOrderById(id, userId)) as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(shown.absorbedServiceFee).toBeUndefined();
+    expect(shown.bookings).toEqual([{ amount: 100000 }]);
   });
 
   it('rejects invalid IDs before querying the database', async () => {

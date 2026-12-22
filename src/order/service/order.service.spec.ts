@@ -1,3 +1,4 @@
+import { partnerLinksStub, pricingStub } from './pricing-stubs.spec-helper';
 import { FileService } from 'src/file/service/file.service';
 import { TransactionService } from 'src/transaction/service/transaction.service';
 import { CartService } from './cart.service';
@@ -98,6 +99,8 @@ describe('Order payment routing', () => {
           toReadableUrls: (urls: string[]) => Promise.resolve(urls),
           toStoredUrls: (urls: string[]) => urls,
         } as unknown as FileService,
+        pricingStub(),
+        partnerLinksStub(),
       );
       const order = await service.initiateOrderPayment(
         'user-id',

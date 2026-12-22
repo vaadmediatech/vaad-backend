@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ActivityModule } from 'src/activity/activity.module';
+import { PricingModule } from 'src/pricing/pricing.module';
 import {
   Billboard,
   BillboardSchema,
@@ -22,6 +23,7 @@ import { TransactionService } from './service/transaction.service';
   exports: [TransactionService],
   imports: [
     ActivityModule,
+    PricingModule,
     MongooseModule.forFeature([
       { name: Transaction.name, schema: TransactionSchema },
       { name: Order.name, schema: OrderSchema },

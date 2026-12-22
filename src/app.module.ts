@@ -32,6 +32,7 @@ import { TransactionModule } from './transaction/transaction.module';
 import { ExpenseModule } from './expense/expense.module';
 import { CustomerModule } from './customer/customer.module';
 import { WatchBoardModule } from './watch-board/watch-board.module';
+import { PricingModule } from './pricing/pricing.module';
 
 const envFilePath =
   EnvTypeEnum.Production === process.env['NODE_ENV']
@@ -67,6 +68,7 @@ const envFilePath =
     ExpenseModule,
     CustomerModule,
     WatchBoardModule,
+    PricingModule,
     ScheduleModule,
     ScheduleModule.forRoot(),
   ],

@@ -85,6 +85,8 @@ export const bookingSummaryExample = {
   ],
   subtotal: 300000,
   serviceFee: 30000,
+  serviceFeePaidBy: 'CUSTOMER',
+  absorbedServiceFee: 0,
   vat: 22500,
   total: 352500,
 };
@@ -123,6 +125,7 @@ export const orderExample = {
   totalAmount: 352500,
   subtotal: 300000,
   serviceFee: 30000,
+  serviceFeePaidBy: 'CUSTOMER',
   vat: 22500,
   paymentType: 'PAY_LATER',
   status: 'PENDING',
@@ -248,6 +251,15 @@ export const bookingDetailsExample = {
   expiresInDays: 229,
   pricePerMonth: 150000,
   amount: 300000,
+  commission: {
+    base: 300000,
+    amount: 30000,
+    partnerEarning: 270000,
+    commissionType: 'PERCENTAGE',
+    rate: 10,
+    calculatedOn: 'BOARD_BOOKING_AMOUNT',
+    applied: true,
+  },
   createdAt: '2026-12-14T14:11:53.464Z',
   customer: {
     id: '6b0d5cf101f96dedc4985bdd',
@@ -281,6 +293,8 @@ export const bookingDetailsExample = {
     paymentStatus: 'AWAITING_PAYMENT',
     subtotal: 300000,
     serviceFee: 30000,
+    serviceFeePaidBy: 'CUSTOMER',
+    absorbedServiceFee: 0,
     vat: 22500,
     totalAmount: 352500,
     otherBookings: [

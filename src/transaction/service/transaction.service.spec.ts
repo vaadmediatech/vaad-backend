@@ -1,3 +1,4 @@
+import { ReferralService } from 'src/pricing/service/referral.service';
 import {
   ForbiddenException,
   NotFoundException,
@@ -79,14 +80,16 @@ function build({
   const activity = { record: jest.fn().mockResolvedValue(undefined) };
   const config = { get: jest.fn(() => key) };
   const refunds = { handleWebhook: jest.fn().mockResolvedValue(undefined) };
+  const referrals = { rewardForPaidOrder: jest.fn().mockResolvedValue(null) };
   const service = new TransactionService(
     transactions as unknown as Model<Transaction>,
     orders as unknown as Model<Order>,
     activity as unknown as ActivityService,
     config as unknown as ConfigService,
     refunds as unknown as RefundService,
+    referrals as unknown as ReferralService,
   );
-  return { service, transactions, orders, activity, refunds };
+  return { service, transactions, orders, activity, refunds, referrals };
 }
 
 describe('methodOf', () => {
@@ -125,7 +128,7 @@ describe('TransactionService.start', () => {
 
 describe('TransactionService.settle', () => {
   it('marks a matching payment paid, the order completed, and logs it', async () => {
-    const { service, transactions, orders, activity } = build();
+    const { service, transactions, orders, activity, referrals } = build();
 
     const paid = await service.settle(charge());
 
@@ -144,6 +147,8 @@ describe('TransactionService.settle', () => {
     expect(activity.record.mock.calls[0][0].type).toBe(
       ActivityTypeEnum.PAYMENT_RECEIVED,
     );
+    // The referrer's reward is checked once the order is paid.
+    expect(referrals.rewardForPaidOrder).toHaveBeenCalledTimes(1);
   });
 
   it('does nothing more for a payment already paid', async () => {
@@ -158,13 +163,14 @@ describe('TransactionService.settle', () => {
   });
 
   it('does not complete the order twice when verify and webhook race', async () => {
-    const { service, transactions, orders, activity } = build();
+    const { service, transactions, orders, activity, referrals } = build();
     transactions.findOneAndUpdate.mockReturnValueOnce(exec(null));
 
     await service.settle(charge());
 
     expect(orders.findByIdAndUpdate).not.toHaveBeenCalled();
     expect(activity.record).not.toHaveBeenCalled();
+    expect(referrals.rewardForPaidOrder).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -33,6 +33,10 @@ import {
 import { ActivityService } from 'src/activity/service/activity.service';
 import { CartService } from './cart.service';
 import { FileService } from 'src/file/service/file.service';
+import { PricingSettingsService } from 'src/pricing/service/pricing-settings.service';
+import { bookingCommissionOf } from 'src/pricing/pricing';
+import { CommissionScopeEnum } from 'src/pricing/enum/pricing.enum';
+import { PartnerLinkService } from './partner-link.service';
 import { TransactionService } from 'src/transaction/service/transaction.service';
 import {
   ActivityEntityEnum,
@@ -41,6 +45,26 @@ import {
 
 /** Board fields shown with an order: what the summary pages need, nothing internal. */
 const ORDER_BOARD_FIELDS = 'mediaType productType locationAddress city state';
+
+/** Booking fields kept for the platform, never shown to the customer. */
+const HIDDEN_BOOKING_FIELDS = [
+  'commission',
+  'commissionBase',
+  'commissionRule',
+  'partnerEarning',
+  'listPricePerMonth',
+  'mediaPartner',
+];
+
+/** A copy of value without the keys given. */
+function without<T extends object, K extends string>(
+  value: T,
+  keys: readonly K[],
+): Omit<T, K> {
+  const copy = { ...value } as Record<string, unknown>;
+  for (const key of keys) delete copy[key];
+  return copy as Omit<T, K>;
+}
 
 /** "Brand - reference" for the Activity History, or just the reference. */
 function campaignLabel(brandName: string | undefined, reference: string) {
@@ -60,6 +84,8 @@ export class OrderService {
     private readonly cartService: CartService,
     private readonly transactionService: TransactionService,
     private readonly fileService: FileService,
+    private readonly pricing: PricingSettingsService,
+    private readonly partnerLinks: PartnerLinkService,
   ) {}
 
   /**
@@ -69,10 +95,17 @@ export class OrderService {
   private async withReadableDocuments(order: unknown): Promise<Order> {
     const doc = order as { toJSON?: () => Record<string, any> };
     const json = doc.toJSON ? doc.toJSON() : (order as Record<string, any>);
+    // The platform's commission and what the partner earns are not the
+    // customer's business.
     return {
-      ...json,
+      ...without(json, ['absorbedServiceFee']),
+      ...(Array.isArray(json.bookings) && {
+        bookings: (json.bookings as Record<string, unknown>[]).map((booking) =>
+          without(booking, HIDDEN_BOOKING_FIELDS),
+        ),
+      }),
       documents: await this.fileService.toReadableUrls(json.documents ?? []),
-    } as Order;
+    } as unknown as Order;
   }
 
   async getBookings(status?: OrderStatusEnum) {
@@ -384,6 +417,21 @@ export class OrderService {
    * before the customer pays. initiateOrderPayment charges exactly this.
    */
   async getBookingSummary(orderItems: OrderItemDTO[], now = new Date()) {
+    const { items, ...totals } = await this.priceOrder(orderItems, now);
+    return {
+      ...totals,
+      // The board's normal price and its partner stay internal.
+      items: items.map((line) =>
+        without(line, ['listPricePerMonth', 'partnerCode']),
+      ),
+    };
+  }
+
+  /**
+   * getBookingSummary with what placing the order also needs: each board's
+   * normal price (for the commission) and its Media Partner ID code.
+   */
+  private async priceOrder(orderItems: OrderItemDTO[], now = new Date()) {
     const ids = orderItems.map((item) => item.billboardId);
     if (new Set(ids).size !== ids.length) {
       throw new BadRequestException('Each board can only be booked once');
@@ -429,6 +477,9 @@ export class OrderService {
         durationInMonths: item.durationInMonths,
         pricePerMonth: board.currentPrice,
         amount: roundMoney(board.currentPrice * item.durationInMonths),
+        listPricePerMonth:
+          (board.price as number | undefined) ?? board.currentPrice,
+        partnerCode: board.partnerId ?? null,
       };
     });
 
@@ -437,8 +488,62 @@ export class OrderService {
     return {
       count: lines.length,
       items: lines,
-      ...paymentTotals(lines.map((line) => line.amount)),
+      ...paymentTotals(
+        lines.map((line) => line.amount),
+        await this.pricing.checkoutFee(),
+      ),
     };
+  }
+
+  /**
+   * The Booking Commission of each line, with the settings of now, and the
+   * media partner account of each board (null when its Media Partner ID
+   * isn't linked to an account).
+   */
+  private async commissionsOf(
+    lines: {
+      listPricePerMonth: number;
+      durationInMonths: number;
+      amount: number;
+      partnerCode: string | null;
+    }[],
+  ) {
+    const config = await this.pricing.bookingCommission();
+    const codes = [
+      ...new Set(lines.map((line) => line.partnerCode).filter(Boolean)),
+    ] as string[];
+    const accounts = new Map(
+      await Promise.all(
+        codes.map(
+          async (code) =>
+            [code, await this.partnerLinks.accountIdOf(code)] as const,
+        ),
+      ),
+    );
+
+    return lines.map((line) => {
+      const mediaPartner = line.partnerCode
+        ? (accounts.get(line.partnerCode) ?? null)
+        : null;
+      const result = bookingCommissionOf(
+        { ...line, mediaPartnerId: mediaPartner ? String(mediaPartner) : null },
+        config,
+      );
+      const applied =
+        config.appliesTo === CommissionScopeEnum.ALL_BOOKINGS ||
+        (!!mediaPartner &&
+          config.mediaPartnerIds.includes(String(mediaPartner)));
+      return {
+        mediaPartner,
+        ...result,
+        commissionRule: {
+          commissionType: config.commissionType,
+          rate: config.rate,
+          calculatedOn: config.calculatedOn,
+          applied,
+        },
+      };
+    });
   }
 
   /**
@@ -491,8 +596,9 @@ export class OrderService {
     { orderItems, ...createOrderDto }: CreateOrderPaymentDTO,
     email: string,
   ) {
-    const summary = await this.getBookingSummary(orderItems);
+    const summary = await this.priceOrder(orderItems);
     const billboardIds = summary.items.map((line) => line.billboardId);
+    const commissions = await this.commissionsOf(summary.items);
 
     const oderId = new Types.ObjectId();
 
@@ -511,13 +617,17 @@ export class OrderService {
     try {
       session.startTransaction();
       const bookings = await this.BookingModel.insertMany(
-        summary.items.map((line) => ({
+        summary.items.map((line, index) => ({
           billboard: line.billboardId,
           startDate: line.startDate,
           endDate: line.endDate,
           durationInMonths: line.durationInMonths,
           pricePerMonth: line.pricePerMonth,
           amount: line.amount,
+          listPricePerMonth: line.listPricePerMonth,
+          ...commissions[index],
+          // Unknown partner: leave the field out rather than store null.
+          mediaPartner: commissions[index].mediaPartner ?? undefined,
           renewal: bookedBefore.has(line.billboardId),
           user: userId,
           order: oderId,
@@ -536,6 +646,8 @@ export class OrderService {
         bookings,
         subtotal: summary.subtotal,
         serviceFee: summary.serviceFee,
+        serviceFeePaidBy: summary.serviceFeePaidBy,
+        absorbedServiceFee: summary.absorbedServiceFee,
         vat: summary.vat,
         totalAmount: summary.total,
       });
