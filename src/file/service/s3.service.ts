@@ -1,6 +1,7 @@
 import {
   DeleteObjectsCommand,
   GetObjectCommand,
+  PutBucketCorsCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
@@ -87,6 +88,39 @@ export class S3Service {
       this.s3Client,
       new GetObjectCommand({ Bucket: bucketName, Key: keyName }),
       { expiresIn },
+    );
+  }
+
+  /**
+   * Lets the frontends read files straight from the bucket. An <img> needs
+   * no CORS, but PDF viewers (pdf.js), downloads and previews read with
+   * fetch or XHR, which the browser blocks unless the bucket allows the
+   * page's origin. Read-only: uploads go through the API. Range headers are
+   * exposed because PDF viewers load large files in parts.
+   */
+  async allowBrowserReads(bucketName: string, origins: string[]) {
+    await this.s3Client.send(
+      new PutBucketCorsCommand({
+        Bucket: bucketName,
+        CORSConfiguration: {
+          CORSRules: [
+            {
+              AllowedOrigins: origins,
+              AllowedMethods: ['GET', 'HEAD'],
+              AllowedHeaders: ['*'],
+              ExposeHeaders: [
+                'Content-Type',
+                'Content-Length',
+                'Content-Disposition',
+                'Content-Range',
+                'Accept-Ranges',
+                'ETag',
+              ],
+              MaxAgeSeconds: 3600,
+            },
+          ],
+        },
+      }),
     );
   }
 }

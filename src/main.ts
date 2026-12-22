@@ -4,6 +4,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
+import { S3Service } from './file/service/s3.service';
 import { ResponseLoggerInterceptor } from '@app/util/interceptor/response-logger.interceptor';
 import { ConfigService } from '@nestjs/config';
 import cookieParser from 'cookie-parser';
@@ -50,6 +51,22 @@ async function bootstrap() {
       'Accept',
     ],
   });
+
+  // The same origins may read uploads (PDFs and other documents) straight
+  // from the private bucket through signed links. Without bucket CORS,
+  // browsers block PDF viewers and downloads. Failure only logs a warning.
+  if (allowedOrigins.length) {
+    const bucket = configService.getOrThrow<string>('AWS_S3_BUCKET');
+    app
+      .get(S3Service)
+      .allowBrowserReads(bucket, allowedOrigins)
+      .then(() => Logger.log(`S3 bucket CORS set for ${bucket}`))
+      .catch((error) =>
+        Logger.warn(
+          `Couldn't set CORS on S3 bucket ${bucket} (browsers may block PDF previews): ${error}`,
+        ),
+      );
+  }
 
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ transform: true }));
