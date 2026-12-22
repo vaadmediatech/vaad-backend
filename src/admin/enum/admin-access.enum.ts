@@ -61,7 +61,8 @@ export const ADMIN_SECTIONS: Record<
   },
   [AdminSectionEnum.SETTINGS]: {
     label: 'Settings',
-    description: 'Team members, roles and permissions',
+    description:
+      'Team members, roles and permissions, checkout fees and commission',
   },
 };
 
