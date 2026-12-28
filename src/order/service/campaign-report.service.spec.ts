@@ -87,6 +87,7 @@ function build({
   };
   const orderService = {
     updateDeploymentStatus: jest.fn().mockResolvedValue({ ok: true }),
+    assertBookingPaid: jest.fn().mockResolvedValue(undefined),
   };
   const partnerLinks = {
     accountIdOf: jest.fn().mockResolvedValue(partnerAccountId),
@@ -264,6 +265,26 @@ describe('CampaignReportService.removeImage', () => {
     await expect(service.removeImage(bookingId, 'nope')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+});
+
+describe('CampaignReportService awaiting payment', () => {
+  const unpaid = new BadRequestException(
+    'This booking is awaiting payment. The campaign can start once the customer has paid',
+  );
+
+  it('will not move an unpaid campaign to any stage', async () => {
+    const { service, orderService } = build();
+    orderService.assertBookingPaid.mockRejectedValue(unpaid);
+
+    await expect(
+      service.updateDeploymentStatus(
+        bookingId,
+        DeploymentStatusEnum.DISPATCH_TO_SITE,
+      ),
+    ).rejects.toThrow(unpaid);
+    expect(orderService.assertBookingPaid).toHaveBeenCalledWith(bookingId);
+    expect(orderService.updateDeploymentStatus).not.toHaveBeenCalled();
   });
 });
 

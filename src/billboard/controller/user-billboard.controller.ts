@@ -6,7 +6,11 @@ import {
   ApiBearerAuth,
   ApiParam,
 } from '@nestjs/swagger';
-import { PaginationFilter, SearchBillboardFilter } from '../dto/billboard.dto';
+import {
+  FrequentlyBookedFilter,
+  PaginationFilter,
+  SearchBillboardFilter,
+} from '../dto/billboard.dto';
 import { BillboardService } from '../service/billboard.service';
 import { LikeBillboardDto } from '../dto/update-billboard.dto';
 import { FavoriteBillboardService } from '../service/favorite-billboard.service';
@@ -25,6 +29,7 @@ import {
   assetsExample,
   exploreExample,
   favoriteExample,
+  frequentlyBookedExample,
   landingPageExample,
   presentedBoardExample,
 } from '../docs/billboard.examples';
@@ -119,6 +124,26 @@ export class BillboardController {
     };
 
     return { landingPageBillboards };
+  }
+
+  @Get('/frequently-booked')
+  @ApiOperation({
+    summary: 'Frequently Booked Boards (landing page)',
+    description:
+      'No login needed; send a customer token to fill favorite (the heart). Approved boards with the most bookings (cancelled bookings left out), most booked first; while few boards have bookings the newest approved boards fill the rest. Returns { boards }, each as on the board details page plus bookingCount and favorite. Card: status available shows "Available"; otherwise availableInDays > 0 shows "Available in {availableInDays} days" (reserved, live or unavailable boards show their status); productType or mediaType as the title; city, state; currentPrice per month; Book Now when bookable, else View (opens GET /billboards/{id}). Photos are signed links that work for 1 hour.',
+  })
+  @ApiBearerAuth()
+  @ApiOk('Up to limit boards', frequentlyBookedExample)
+  @ApiBadRequest('limit must not be greater than 12')
+  async frequentlyBooked(
+    @Query() { limit }: FrequentlyBookedFilter,
+    @Token() token?: TokenDto,
+  ) {
+    const userId =
+      token?.data?.role === RolesEnum.USER ? token.identifier : undefined;
+    return {
+      boards: await this.billboardService.frequentlyBooked(limit, userId),
+    };
   }
 
   @Get('/:id')

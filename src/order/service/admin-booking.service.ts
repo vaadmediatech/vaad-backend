@@ -13,6 +13,7 @@ import {
 import {
   BOOKING_CANCELLATION_REASON_LABELS,
   BookingPeriodEnum,
+  CancelledByEnum,
   DeploymentStatusEnum,
   OrderStatusEnum,
 } from '../enum/order.enum';
@@ -485,6 +486,8 @@ export class AdminBookingService {
             note: booking.cancellationNote ?? null,
             cancelledAt: booking.cancelledAt,
             cancelledBy: booking.cancelledBy ?? null,
+            // ADMIN or CUSTOMER; cancellations from before this are ADMIN.
+            cancelledByRole: booking.cancelledByRole ?? CancelledByEnum.ADMIN,
           }
         : null,
       // The Payment Information card. method and transactionId are null

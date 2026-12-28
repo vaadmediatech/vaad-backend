@@ -37,6 +37,7 @@ export const myWatchesExample = {
   foundItems: [
     {
       watchedAt: '2026-12-16T10:00:00.000Z',
+      available: false,
       billboard: {
         _id: '6b17e224c627eefe2f48d638',
         mediaType: 'LED Billboard',
@@ -56,6 +57,20 @@ export const myWatchesExample = {
       },
     },
   ],
+};
+
+export const myWatchStatsExample = {
+  totalSaved: 4,
+  available: 3,
+  unavailable: 1,
+  boardTypes: ['LED Billboard', 'Static Billboard'],
+};
+
+export const myWatchStatsEmptyExample = {
+  totalSaved: 0,
+  available: 0,
+  unavailable: 0,
+  boardTypes: [],
 };
 
 export const watchStatsExample = {

@@ -41,6 +41,7 @@ export enum ActivityTypeEnum {
   BOOKING_COMMISSION_UPDATED = 'BOOKING_COMMISSION_UPDATED',
   REFERRAL_REWARD_UPDATED = 'REFERRAL_REWARD_UPDATED',
   REFERRAL_REWARD_EARNED = 'REFERRAL_REWARD_EARNED',
+  SERVICE_REQUEST_SUBMITTED = 'SERVICE_REQUEST_SUBMITTED',
 }
 
 export enum ActivityEntityEnum {
@@ -53,6 +54,7 @@ export enum ActivityEntityEnum {
   ADMIN_ROLE = 'AdminRole',
   PRICING_SETTINGS = 'PricingSettings',
   REFERRAL_REWARD = 'ReferralReward',
+  SERVICE_REQUEST = 'ServiceRequest',
 }
 
 /** Each type's tab and the label shown in the Activity column. */
@@ -195,5 +197,9 @@ export const ACTIVITY_TYPES: Record<
   [ActivityTypeEnum.REFERRAL_REWARD_EARNED]: {
     category: ActivityCategoryEnum.PAYMENT,
     title: 'Referral reward earned',
+  },
+  [ActivityTypeEnum.SERVICE_REQUEST_SUBMITTED]: {
+    category: ActivityCategoryEnum.OTHER,
+    title: 'New service request',
   },
 };

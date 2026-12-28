@@ -1,4 +1,13 @@
 import { Model } from 'mongoose';
+import { adminContext } from 'src/admin/admin-context';
+import { AdminSectionEnum } from 'src/admin/enum/admin-access.enum';
+import { AdminNotification } from 'src/notification/schema/admin-notification.schema';
+import {
+  UserNotificationCategoryEnum,
+  UserNotificationTypeEnum,
+} from 'src/notification/enum/user-notification.enum';
+import { UserNotification } from 'src/notification/schema/user-notification.schema';
+import { Order } from 'src/order/schema/order.schema';
 import { User } from 'src/users/schema/users.schema';
 import { ActivityFilterDto } from '../dto/activity-filter.dto';
 import {
@@ -29,15 +38,139 @@ function build(rows: unknown[] = [], count = rows.length) {
       select: () => ({ lean: () => exec({ fullName: 'Esther Adeola' }) }),
     }),
   };
+  const notifications = { create: jest.fn().mockResolvedValue({}) };
+  const userNotifications = { create: jest.fn().mockResolvedValue({}) };
+  const orders = {
+    findById: jest.fn().mockReturnValue({
+      select: () => ({
+        lean: () => exec({ totalAmount: 450000, bookingRef: 'VAAD-BK-0082' }),
+      }),
+    }),
+  };
   const service = new ActivityService(
     activities as unknown as Model<Activity>,
     users as unknown as Model<User>,
+    notifications as unknown as Model<AdminNotification>,
+    userNotifications as unknown as Model<UserNotification>,
+    orders as unknown as Model<Order>,
   );
-  return { service, activities, users, query };
+  return {
+    service,
+    activities,
+    users,
+    query,
+    notifications,
+    userNotifications,
+    orders,
+  };
 }
+
+describe('ActivityService customer notifications', () => {
+  const entityId = '507f1f77bcf86cd799439011';
+
+  it('tells the customer their payment went through, with the amount', async () => {
+    const { service, userNotifications } = build();
+    await service.record({
+      type: ActivityTypeEnum.PAYMENT_RECEIVED,
+      description: 'Acme - INV-1',
+      actor: '507f1f77bcf86cd799439099',
+      entityType: ActivityEntityEnum.ORDER,
+      entityId,
+    });
+    expect(userNotifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user: '507f1f77bcf86cd799439099',
+        type: UserNotificationTypeEnum.PAYMENT_SUCCESSFUL,
+        category: UserNotificationCategoryEnum.PAYMENTS,
+        title: 'Payment successful',
+        message: 'Your payment of ₦450,000 for VAAD-BK-0082 was successful.',
+        entityId,
+      }),
+    );
+  });
+
+  it('notifies the customer even when an admin made the change', async () => {
+    const { service, userNotifications, notifications } = build();
+    await adminContext.run({ adminId: '507f1f77bcf86cd799439012' }, () =>
+      service.record({
+        type: ActivityTypeEnum.DEPLOYMENT_STATUS_CHANGED,
+        description: 'Acme - ORD-1',
+        status: 'LIVE',
+        actor: 'u1',
+        entityType: ActivityEntityEnum.BOOKING,
+        entityId,
+      }),
+    );
+    expect(notifications.create).not.toHaveBeenCalled();
+    expect(userNotifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: UserNotificationTypeEnum.CAMPAIGN_LIVE,
+        message: 'Your campaign Acme - ORD-1 is now live!',
+      }),
+    );
+  });
+
+  it('skips activities that are not for the customer, or have no actor', async () => {
+    const { service, userNotifications } = build();
+    await service.record({
+      type: ActivityTypeEnum.PARTNER_DETAILS_UPDATED,
+      description: 'Skyline',
+      actor: 'p1',
+      entityType: ActivityEntityEnum.MEDIA_PARTNER,
+      entityId,
+    });
+    await service.record({
+      type: ActivityTypeEnum.BOOKING_CONFIRMED,
+      description: 'Acme - ORD-1',
+      subDescription: 'x',
+      entityType: ActivityEntityEnum.BOOKING,
+      entityId,
+    });
+    expect(userNotifications.create).not.toHaveBeenCalled();
+  });
+});
 
 const filter = (f: Partial<ActivityFilterDto> = {}) =>
   ({ page: 1, limit: 10, ...f }) as ActivityFilterDto;
+
+describe('ActivityService admin notifications', () => {
+  const activity = {
+    type: ActivityTypeEnum.NEW_BOOKING_ORDER,
+    description: 'Acme - VAAD-BK-1098',
+    actor: 'u1',
+    entityType: ActivityEntityEnum.ORDER,
+    entityId: '507f1f77bcf86cd799439011',
+  };
+
+  it("notifies the activity's section when a customer caused it", async () => {
+    const { service, notifications } = build();
+    await service.record(activity);
+    expect(notifications.create).toHaveBeenCalledWith({
+      type: ActivityTypeEnum.NEW_BOOKING_ORDER,
+      section: AdminSectionEnum.BOOKINGS_ORDERS,
+      title: 'New booking order',
+      message: 'Acme - VAAD-BK-1098',
+      subMessage: 'Esther Adeola',
+      entityType: ActivityEntityEnum.ORDER,
+      entityId: '507f1f77bcf86cd799439011',
+    });
+  });
+
+  it("does not notify for a team member's own action", async () => {
+    const { service, notifications } = build();
+    await adminContext.run({ adminId: '507f1f77bcf86cd799439012' }, () =>
+      service.record(activity),
+    );
+    expect(notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('still records the activity when the notification fails', async () => {
+    const { service, activities, notifications } = build();
+    notifications.create.mockRejectedValue(new Error('db down'));
+    await expect(service.record(activity)).resolves.toBeUndefined();
+    expect(activities.create).toHaveBeenCalled();
+  });
+});
 
 describe('ActivityService.record', () => {
   const entity = {

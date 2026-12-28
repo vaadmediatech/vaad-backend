@@ -39,6 +39,9 @@ export const HIGH_INTENT_BOARDS = 3;
 /** One nudge per customer per day. */
 const NUDGE_GAP_MS = DAY_MS;
 
+/** My Watchlist reads at most this many watches (newest first). */
+const MAX_SAVED_BOARDS = 500;
+
 const escapeRegex = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -173,38 +176,116 @@ export class WatchBoardService {
     };
   }
 
-  /** The customer's watch list, newest first, as board cards. */
-  async mine(userId: string, dto: MyWatchesDto) {
-    const user = this.objectId(userId, 'Customer not found');
-    const { page = 1, limit = 10 } = dto;
-    const filter = { user, removedAt: null };
-    const [rows, count] = await Promise.all([
-      this.watches
-        .find(filter)
-        .sort({ watchedAt: -1, _id: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .lean()
-        .exec(),
-      this.watches.countDocuments(filter).exec(),
-    ]);
+  /**
+   * My Watchlist cards: boards saved, how many can be booked now and how
+   * many cannot; boardTypes feeds the Board Type filter.
+   */
+  async myStats(userId: string, now = new Date()) {
+    const saved = await this.savedBoards(userId, now);
+    const available = saved.filter((row) => row.available).length;
+    const boardTypes = [
+      ...new Set(
+        saved
+          .map((row) => row.board.mediaType)
+          .filter((type): type is string => !!type),
+      ),
+    ].sort((a, b) => a.localeCompare(b));
+    return {
+      totalSaved: saved.length,
+      available,
+      unavailable: saved.length - available,
+      boardTypes,
+    };
+  }
+
+  /**
+   * Watched Billboards: the customer's watch list, newest first, as board
+   * cards, with Search and the Availability and Board Type filters.
+   * Boards deleted since are left out.
+   */
+  async mine(userId: string, dto: MyWatchesDto, now = new Date()) {
+    const { page = 1, limit = 10, search, availability, mediaTypes } = dto;
+    let rows = await this.savedBoards(userId, now);
+
+    const text = search?.trim();
+    if (text) {
+      const pattern = new RegExp(escapeRegex(text), 'i');
+      rows = rows.filter(({ board }) =>
+        [
+          boardName(board),
+          board.mediaType,
+          board.locationAddress,
+          board.city,
+          board.state,
+        ].some((value) => !!value && pattern.test(value)),
+      );
+    }
+    if (availability) {
+      const wanted = availability === 'available';
+      rows = rows.filter((row) => row.available === wanted);
+    }
+    if (mediaTypes?.length) {
+      const types = new Set(mediaTypes.map((type) => type.toLowerCase()));
+      rows = rows.filter((row) =>
+        types.has((row.board.mediaType ?? '').toLowerCase()),
+      );
+    }
+
+    const shownRows = rows.slice((page - 1) * limit, page * limit);
     const boards = await this.boards
-      .find({ _id: { $in: rows.map((row) => row.billboard) } })
+      .find({ _id: { $in: shownRows.map((row) => row.board._id) } })
       .exec();
     const shown = await this.billboardService.presentBoards(boards);
     const byId = new Map(
       shown.map((board) => [String(board._id), board] as const),
     );
     return this.page(
-      rows.map((row) => ({
-        watchedAt: row.watchedAt,
-        // null when the board was deleted since.
-        billboard: byId.get(String(row.billboard)) ?? null,
-      })),
-      count,
+      shownRows
+        .filter((row) => byId.has(String(row.board._id)))
+        .map((row) => ({
+          watchedAt: row.watchedAt,
+          available: row.available,
+          billboard: byId.get(String(row.board._id)),
+        })),
+      rows.length,
       page,
       limit,
     );
+  }
+
+  /**
+   * The customer's live watches with their boards, newest first, deleted
+   * boards left out. A watch list is short, so it is filtered in memory
+   * with the same availability rule as the board page.
+   */
+  private async savedBoards(userId: string, now: Date) {
+    const user = this.objectId(userId, 'Customer not found');
+    const watches = await this.watches
+      .find({ user, removedAt: null })
+      .sort({ watchedAt: -1, _id: -1 })
+      .select('billboard watchedAt')
+      .limit(MAX_SAVED_BOARDS)
+      .lean()
+      .exec();
+    if (!watches.length) return [];
+    const boards = await this.boards
+      .find({ _id: { $in: watches.map((watch) => watch.billboard) } })
+      .select(BOARD_FIELDS)
+      .lean<BoardFields[]>()
+      .exec();
+    const byId = new Map(boards.map((board) => [String(board._id), board]));
+    return watches.flatMap((watch) => {
+      const board = byId.get(String(watch.billboard));
+      return board
+        ? [
+            {
+              watchedAt: watch.watchedAt,
+              board,
+              available: isAvailable(board, now),
+            },
+          ]
+        : [];
+    });
   }
 
   /**

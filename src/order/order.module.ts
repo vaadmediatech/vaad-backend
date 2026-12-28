@@ -47,6 +47,8 @@ import {
     DeploymentExpiryService,
     PartnerLinkService,
   ],
+  // The customer My Bookings page (UserDashboardModule).
+  exports: [OrderService, CampaignReportService],
   imports: [
     BillboardModule,
     ActivityModule,

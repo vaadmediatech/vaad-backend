@@ -130,6 +130,7 @@ describe('Order payment routing', () => {
           'user@example.com',
           235,
           'INV-1',
+          { redirect_url: undefined, cancel_url: undefined },
         );
         expect(order.paymentReference).toBe('INV-1');
         expect(order.paymentLink).toBe('https://checkout.paystack.com/test');

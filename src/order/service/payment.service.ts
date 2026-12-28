@@ -7,7 +7,18 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
+import {
+  LOCAL_FRONTEND_ORIGINS,
+  parseCorsOrigins,
+} from '@app/util/general/function/cors-origins.function';
+import { EnvTypeEnum } from '@app/util/env/env.enum';
 import type { OrderBankAccount } from '../schema/order.schema';
+
+/** Where Paystack sends the customer after paying or cancelling. */
+export interface PaymentUrls {
+  redirect_url?: string;
+  cancel_url?: string;
+}
 
 interface PaystackInitialization {
   status: boolean;
@@ -35,8 +46,13 @@ export class PaymentService {
     email: string,
     totalAmount: number,
     reference: string,
+    { redirect_url, cancel_url }: PaymentUrls = {},
   ) {
     const { amount, secretKey } = this.paymentParameters(email, totalAmount);
+    const callbackUrl =
+      this.frontendUrl(redirect_url, 'redirect_url') ??
+      this.configService.get<string>('PAYSTACK_CALLBACK_URL');
+    const cancelUrl = this.frontendUrl(cancel_url, 'cancel_url');
 
     try {
       const { data } = await axios.post<PaystackInitialization>(
@@ -46,7 +62,9 @@ export class PaymentService {
           amount,
           currency: 'NGN',
           reference,
-          callback_url: this.configService.get<string>('PAYSTACK_CALLBACK_URL'),
+          callback_url: callbackUrl,
+          // Paystack's checkout sends the customer here on Cancel.
+          ...(cancelUrl && { metadata: { cancel_action: cancelUrl } }),
         },
         {
           headers: { Authorization: `Bearer ${secretKey}` },
@@ -137,6 +155,36 @@ export class PaymentService {
         'Unable to create a bank transfer account. Please try again later',
       );
     }
+  }
+
+  /**
+   * A redirect or cancel URL from the frontend. Only pages on our own
+   * frontends (the CORS origins) are accepted, so a payment link can't send
+   * customers to another site.
+   */
+  private frontendUrl(value: string | undefined, field: string) {
+    if (!value) return undefined;
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      throw new BadRequestException(`${field} must be a valid URL`);
+    }
+    if (!this.frontendOrigins().includes(url.origin)) {
+      throw new BadRequestException(`${field} must be a page on our website`);
+    }
+    return url.toString();
+  }
+
+  /** The same origins main.ts allows for CORS. */
+  private frontendOrigins() {
+    const origins = parseCorsOrigins(
+      this.configService.get<string>('CORS_ALLOWED_ORIGINS'),
+    );
+    if (origins.length || process.env['NODE_ENV'] === EnvTypeEnum.Production) {
+      return origins;
+    }
+    return LOCAL_FRONTEND_ORIGINS;
   }
 
   private paymentParameters(email: string, totalAmount: number) {

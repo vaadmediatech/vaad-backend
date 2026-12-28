@@ -5,6 +5,7 @@ import { Billboard } from 'src/billboard/schema/billboard.schema';
 import { MediaPartner } from 'src/media-partner/schema/media-partner.schema';
 import {
   BookingCancellationReasonEnum,
+  CancelledByEnum,
   DeploymentStatusEnum,
   OrderStatusEnum,
 } from '../enum/order.enum';
@@ -144,6 +145,14 @@ export class Booking {
 
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Admin' })
   cancelledBy?: Types.ObjectId;
+
+  /** The campaign this one renews (My Bookings > Renew Campaign). */
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'Booking' })
+  renewedFrom?: Types.ObjectId;
+
+  /** ADMIN (Cancel Booking) or CUSTOMER (My Bookings > Cancel Booking). */
+  @Prop({ type: String, enum: CancelledByEnum })
+  cancelledByRole?: CancelledByEnum;
 }
 
 export const BookingSchema = SchemaFactory.createForClass(Booking);

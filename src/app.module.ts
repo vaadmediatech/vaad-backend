@@ -33,6 +33,8 @@ import { ExpenseModule } from './expense/expense.module';
 import { CustomerModule } from './customer/customer.module';
 import { WatchBoardModule } from './watch-board/watch-board.module';
 import { PricingModule } from './pricing/pricing.module';
+import { ServiceRequestModule } from './service-request/service-request.module';
+import { UserDashboardModule } from './user-dashboard/user-dashboard.module';
 
 const envFilePath =
   EnvTypeEnum.Production === process.env['NODE_ENV']
@@ -69,6 +71,8 @@ const envFilePath =
     CustomerModule,
     WatchBoardModule,
     PricingModule,
+    ServiceRequestModule,
+    UserDashboardModule,
     ScheduleModule,
     ScheduleModule.forRoot(),
   ],
@@ -143,6 +147,7 @@ export class AppModule implements NestModule {
         { path: '/billboards/assets', method: RequestMethod.GET },
         { path: '/billboards/search', method: RequestMethod.GET },
         { path: '/billboards/explore', method: RequestMethod.GET },
+        { path: '/billboards/frequently-booked', method: RequestMethod.GET },
         { path: '/newsletters/join', method: RequestMethod.POST },
         { path: '/newsletters/leave', method: RequestMethod.POST },
         { path: '/contact-us', method: RequestMethod.POST },
@@ -153,6 +158,11 @@ export class AppModule implements NestModule {
         { path: '/blogs/:id', method: RequestMethod.GET },
         { path: '/blogs/:id/comments', method: RequestMethod.GET },
         { path: '/blogs/comments', method: RequestMethod.POST },
+        // Services pages: open to visitors (a quote links a signed-in customer).
+        { path: '/services/options', method: RequestMethod.GET },
+        { path: '/services/quotes', method: RequestMethod.POST },
+        // Help & Support contacts: public.
+        { path: '/support/contacts', method: RequestMethod.GET },
         // Paystack calls this; it is checked by its signature instead.
         { path: '/payments/webhook', method: RequestMethod.POST },
       )
@@ -164,6 +174,10 @@ export class AppModule implements NestModule {
     // optional token middleware for routes that can be accessed with or without authentication;
     consumer
       .apply(OptionalTokenMiddleware)
-      .forRoutes({ path: '/billboards/search', method: RequestMethod.GET });
+      .forRoutes(
+        { path: '/billboards/search', method: RequestMethod.GET },
+        { path: '/billboards/frequently-booked', method: RequestMethod.GET },
+        { path: '/services/quotes', method: RequestMethod.POST },
+      );
   }
 }

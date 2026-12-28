@@ -225,6 +225,8 @@ export class CampaignReportService {
     deploymentStatus: DeploymentStatusEnum,
     from?: DeploymentStatusEnum,
   ) {
+    // Unpaid campaigns stay put, even if confirmed before this was checked.
+    await this.orderService.assertBookingPaid(bookingId);
     if (
       deploymentStatus === DeploymentStatusEnum.LIVE &&
       Types.ObjectId.isValid(bookingId)

@@ -6,8 +6,9 @@ import { S3Service } from './s3.service';
 
 describe('FileService URLs (private bucket)', () => {
   const bucket = 'vaad-dev-uploads';
-  const getSignedReadUrl = jest.fn((_bucket: string, key: string) =>
-    Promise.resolve(`https://signed.example/${key}?X-Amz-Signature=abc`),
+  const getSignedReadUrl = jest.fn(
+    (...args: [bucket: string, key: string, ttl?: number, name?: string]) =>
+      Promise.resolve(`https://signed.example/${args[1]}?X-Amz-Signature=abc`),
   );
   const service = new FileService(
     {} as Model<File>,
@@ -17,6 +18,16 @@ describe('FileService URLs (private bucket)', () => {
   const plain = `https://${bucket}.s3.eu-north-1.amazonaws.com/image/jpeg/1-IMG%200001.jpg`;
 
   beforeEach(() => getSignedReadUrl.mockClear());
+
+  it('signs download links with a safe file name', async () => {
+    const out = await service.toDownloadUrls(
+      [plain, 'https://images.example.com/board.jpg'],
+      ['ORD-1 "x"/1.jpg', 'other.jpg'],
+    );
+    expect(getSignedReadUrl).toHaveBeenCalledTimes(1);
+    expect(getSignedReadUrl.mock.calls[0][3]).toBe('ORD-1x1.jpg');
+    expect(out[1]).toBe('https://images.example.com/board.jpg');
+  });
 
   it('signs this bucket’s links in every URL style; others pass through', async () => {
     const urls = [

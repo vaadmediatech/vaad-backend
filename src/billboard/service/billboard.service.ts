@@ -698,6 +698,62 @@ export class BillboardService {
     );
   }
 
+  /**
+   * Frequently Booked Boards on the landing page: approved boards with the
+   * most bookings (cancelled ones left out), most booked first. While few
+   * boards have bookings, the newest approved boards fill the rest, so the
+   * section is never empty. Each board is as presentBoards shows it, plus
+   * bookingCount and favorite.
+   */
+  async frequentlyBooked(limit: number, userId?: string, now = new Date()) {
+    const ranked = await this.BookingModel.aggregate<{
+      _id: Types.ObjectId;
+      count: number;
+    }>([
+      { $match: { status: { $in: OPEN_BOOKING_STATUSES } } },
+      { $group: { _id: '$billboard', count: { $sum: 1 } } },
+      { $sort: { count: -1, _id: 1 } },
+      // Extra rows, since some boards may since be unapproved or deleted.
+      { $limit: limit * 5 },
+    ]).exec();
+    const counts = new Map(ranked.map((r) => [String(r._id), r.count]));
+
+    const approved = { approvalStatus: BillBoardApprovalEnum.Approved };
+    const booked = await this.BillBoardModel.find({
+      ...approved,
+      _id: { $in: ranked.map((r) => r._id) },
+    }).exec();
+    booked.sort(
+      (a, b) =>
+        (counts.get(String(b._id)) ?? 0) - (counts.get(String(a._id)) ?? 0),
+    );
+    const boards = booked.slice(0, limit);
+
+    if (boards.length < limit) {
+      const newest = await this.BillBoardModel.find({
+        ...approved,
+        _id: { $nin: boards.map((b) => b._id) },
+      })
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(limit - boards.length)
+        .exec();
+      boards.push(...newest);
+    }
+
+    const [shown, liked] = await Promise.all([
+      this.presentBoards(boards, now),
+      this.addFavoritesToBillboards(
+        boards.map((b) => ({ _id: b._id }) as unknown as Billboard),
+        userId,
+      ),
+    ]);
+    return shown.map((board, index) => ({
+      ...board,
+      bookingCount: counts.get(String(boards[index]._id)) ?? 0,
+      favorite: liked[index].favorite ?? false,
+    }));
+  }
+
   async addFavoritesToBillboards(
     data: Billboard[],
     userId?: string,

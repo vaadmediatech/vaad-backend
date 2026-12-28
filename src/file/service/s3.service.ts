@@ -82,11 +82,28 @@ export class S3Service {
     return failed;
   }
 
-  /** A time-limited GET URL for an object in a private bucket. */
-  getSignedReadUrl(bucketName: string, keyName: string, expiresIn: number) {
+  /**
+   * A time-limited GET URL for an object in a private bucket. With
+   * downloadName the browser saves the file under that name instead of
+   * opening it.
+   */
+  getSignedReadUrl(
+    bucketName: string,
+    keyName: string,
+    expiresIn: number,
+    downloadName?: string,
+  ) {
     return getSignedUrl(
       this.s3Client,
-      new GetObjectCommand({ Bucket: bucketName, Key: keyName }),
+      new GetObjectCommand({
+        Bucket: bucketName,
+        Key: keyName,
+        ...(downloadName
+          ? {
+              ResponseContentDisposition: `attachment; filename="${downloadName}"`,
+            }
+          : {}),
+      }),
       { expiresIn },
     );
   }

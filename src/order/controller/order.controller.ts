@@ -2,7 +2,11 @@ import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
 import { Token } from '@app/util';
 import type { TokenDto } from '@app/util/auth/dto/token.dto';
 import { OrderService } from '../service/order.service';
-import { BookingSummaryDTO, CreateOrderPaymentDTO } from '../dto/order.dto';
+import {
+  BookingSummaryDTO,
+  CreateOrderPaymentDTO,
+  PaymentUrlsDTO,
+} from '../dto/order.dto';
 import { ApiOperation, ApiTags, ApiParam } from '@nestjs/swagger';
 import {
   ApiAuth,
@@ -93,7 +97,7 @@ export class OrderController {
   @ApiOperation({
     summary: 'Resume & Pay for a Pay Later order',
     description:
-      'Re-checks that the boards are still free, then returns { paymentLink, paymentReference } for Paystack and saves a PENDING transaction (an older unpaid link for this order is marked FAILED). After paying, call GET /payments/verify?reference=<paymentReference>. 400 if already paid or a booking can no longer be paid (confirmed elsewhere or cancelled). 404 if not found. 503 if Paystack keys are not set.',
+      'Re-checks that the boards are still free, then returns { paymentLink, paymentReference } for Paystack and saves a PENDING transaction (an older unpaid link for this order is marked FAILED). Send redirect_url (where Paystack returns the customer after paying) and cancel_url (where Cancel on the checkout page goes); both must be pages on our frontends, else 400. After paying, call GET /payments/verify?reference=<paymentReference>. 400 if already paid or a booking can no longer be paid (confirmed elsewhere or cancelled). 404 if not found. 503 if Paystack keys are not set.',
   })
   @ApiParam({ name: 'id', description: 'Order id of a saved Pay Later order' })
   @ApiOk('Send the customer to paymentLink', resumePaymentExample)
@@ -111,16 +115,17 @@ export class OrderController {
   @ApiPaymentErrors()
   resumePayment(
     @Param('id') id: string,
+    @Body() urls: PaymentUrlsDTO,
     @Token() { identifier, data }: TokenDto,
   ) {
-    return this.orderService.resumePayment(id, identifier, data.email);
+    return this.orderService.resumePayment(id, identifier, data.email, urls);
   }
 
   @Post('/initiate-payments')
   @ApiOperation({
     summary: 'Book: save the order (Pay Later or Pay Now)',
     description:
-      'Runs the same checks as /orders/summary, saves the order and one booking per board (status PENDING), and removes those boards from the cart. Pay Now also returns paymentLink and paymentReference and saves a PENDING transaction; after paying, call GET /payments/verify?reference=<paymentReference>. totalAmount = subtotal + serviceFee (the checkout fee, as on /orders/summary; kept with the order, so later fee changes do not alter it) + vat (7.5% of subtotal). Returns the order with subtotal, serviceFee, vat, totalAmount and its bookings; documents are signed links that work for 1 hour.',
+      'Runs the same checks as /orders/summary, saves the order and one booking per board (status PENDING), and removes those boards from the cart. Pay Now also returns paymentLink and paymentReference and saves a PENDING transaction; send redirect_url and cancel_url so Paystack knows where to send the customer after paying or cancelling (pages on our frontends, else 400; Pay Later ignores them). A Pay Later booking stays Awaiting payment: the team cannot confirm it or start its campaign until it is paid with POST /orders/{id}/pay. After paying, call GET /payments/verify?reference=<paymentReference>. totalAmount = subtotal + serviceFee (the checkout fee, as on /orders/summary; kept with the order, so later fee changes do not alter it) + vat (7.5% of subtotal). Returns the order with subtotal, serviceFee, vat, totalAmount and its bookings; documents are signed links that work for 1 hour.',
   })
   @ApiCreatedExamples(
     'The saved order. Pay Now also has paymentLink: send the customer there.',

@@ -117,6 +117,7 @@ describe('OrderService.resumePayment', () => {
       'user@example.com',
       658_000,
       result.paymentReference,
+      {},
     );
     expect(result.paymentLink).toBe('https://checkout.paystack.com/resume');
     expect(saved?.save).toHaveBeenCalled();

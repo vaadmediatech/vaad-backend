@@ -13,6 +13,7 @@ import {
   IsPositive,
   IsString,
   Matches,
+  Max,
   Min,
   ValidateIf,
 } from 'class-validator';
@@ -318,4 +319,15 @@ export class PaginationFilter {
   @IsInt()
   @Min(1)
   page = 1;
+}
+
+/** Frequently Booked Boards: how many cards. */
+export class FrequentlyBookedFilter {
+  @ApiPropertyOptional({ default: 3, minimum: 1, maximum: 12 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  limit = 3;
 }

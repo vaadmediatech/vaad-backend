@@ -48,6 +48,51 @@ describe('PaymentService', () => {
     );
   });
 
+  it('sends redirect_url as callback_url and cancel_url as cancel_action', async () => {
+    post.mockResolvedValue({
+      data: {
+        status: true,
+        data: { reference: 'ref', authorization_url: 'https://pay' },
+      },
+    });
+    await service.initializePayment('user@example.com', 10, 'ref', {
+      redirect_url: 'http://localhost:3000/payment/callback',
+      cancel_url: 'http://localhost:3000/checkout?step=2',
+    });
+    expect(post).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        callback_url: 'http://localhost:3000/payment/callback',
+        metadata: { cancel_action: 'http://localhost:3000/checkout?step=2' },
+      }),
+      expect.any(Object),
+    );
+  });
+
+  it('falls back to PAYSTACK_CALLBACK_URL without metadata', async () => {
+    post.mockResolvedValue({
+      data: {
+        status: true,
+        data: { reference: 'ref', authorization_url: 'https://pay' },
+      },
+    });
+    await service.initializePayment('user@example.com', 10, 'ref');
+    const body = post.mock.calls[0][1] as Record<string, unknown>;
+    expect(body.callback_url).toBe('https://example.com/payment');
+    expect(body).not.toHaveProperty('metadata');
+  });
+
+  it.each([
+    { redirect_url: 'https://evil.example/phish' },
+    { cancel_url: 'https://evil.example/phish' },
+    { redirect_url: 'not a url' },
+  ])('rejects URLs off our frontends: %j', async (urls) => {
+    await expect(
+      service.initializePayment('user@example.com', 10, 'ref', urls),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it.each([0, -1, NaN, Infinity])(
     'rejects invalid total %s without contacting Paystack',
     async (amount) => {

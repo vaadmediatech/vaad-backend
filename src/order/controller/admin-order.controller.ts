@@ -118,7 +118,7 @@ export class AdminOrderController {
   @ApiOperation({
     summary: "Change a booking's status (the Booking Status dropdown)",
     description:
-      'Statuses: PENDING, CHECKING, RESERVED, CONFIRMED, CANCELLED. CANCELLED is final, and a CONFIRMED booking can only be cancelled. Confirming checks the board is not already confirmed for overlapping dates, and starts the deployment at AWAITING_DEPLOYMENT. 400 for a change that is not allowed, 404 if the booking does not exist.',
+      'Statuses: PENDING, CHECKING, RESERVED, CONFIRMED, CANCELLED. CANCELLED is final, and a CONFIRMED booking can only be cancelled. Confirming needs the order to be paid (paymentStatus PAID; an Awaiting payment booking gets 400), checks the board is not already confirmed for overlapping dates, and starts the deployment at AWAITING_DEPLOYMENT. 400 for a change that is not allowed, 404 if the booking does not exist.',
   })
   @ApiAdminOnly()
   @ApiParam({
@@ -129,6 +129,7 @@ export class AdminOrderController {
   @ApiBadRequest(
     'Cancelled bookings cannot be changed',
     'Confirmed bookings can only be cancelled',
+    'This booking is awaiting payment. It can be confirmed once the customer has paid',
     '98 Sheet is already booked until 2027-07-31. Pick a later start date',
     'This booking was just changed by someone else. Reload and try again',
   )
@@ -164,7 +165,7 @@ export class AdminOrderController {
   @ApiOperation({
     summary: 'Cancel a booking (Manage > Cancel Booking)',
     description:
-      'Body: reason (from GET /orders/admins/bookings/cancellation-reasons) and note (required for CUSTOM, up to 500 characters). Works from any status except CANCELLED, including CONFIRMED. Cancelling is final: the booking leaves deployment and no longer holds the board, so its dates can be booked again. The reason, note, time and admin are saved, show on GET /orders/admins/bookings/{id} as cancellation, and the cancellation is in the activity log. Payments are not refunded here: refund from Transactions (POST /transactions/admins/{id}/refund). Returns the updated booking.',
+      'Body: reason (from GET /orders/admins/bookings/cancellation-reasons) and note (required for CUSTOM, up to 500 characters). Works from any status except CANCELLED, including CONFIRMED. Cancelling is final: the booking leaves deployment and no longer holds the board, so its dates can be booked again. The reason, note, time and admin are saved, show on GET /orders/admins/bookings/{id} as cancellation (cancelledByRole ADMIN; a customer cancelling from My Bookings shows CUSTOMER), and the cancellation is in the activity log. Payments are not refunded here: refund from Transactions (POST /transactions/admins/{id}/refund). Returns the updated booking.',
   })
   @ApiAdminOnly()
   @ApiParam({
@@ -215,7 +216,7 @@ export class AdminOrderController {
   @ApiOperation({
     summary: 'Campaign deployment tracker: Complete the current stage',
     description:
-      "No body. Moves a confirmed booking's campaign one stage on: Production Ongoing > Dispatch to site > Installation Ongoing > Live > Monitoring / Compliance > Expired. Completing Installation Ongoing makes it Live, which needs at least one campaign image (the tracker's blockedReason says so first). At Live the tracker shows Give report (the Campaign Report page); its Complete calls this route too. Logged in the activity log. Returns the updated deploymentTracker, as GET /orders/admins/bookings/{id} shows it.",
+      "No body. Moves a confirmed booking's campaign one stage on: Production Ongoing > Dispatch to site > Installation Ongoing > Live > Monitoring / Compliance > Expired. The order must be paid (400 while it is awaiting payment). Completing Installation Ongoing makes it Live, which needs at least one campaign image (the tracker's blockedReason says so first). At Live the tracker shows Give report (the Campaign Report page); its Complete calls this route too. Logged in the activity log. Returns the updated deploymentTracker, as GET /orders/admins/bookings/{id} shows it.",
   })
   @ApiAdminOnly()
   @ApiParam({
@@ -225,6 +226,7 @@ export class AdminOrderController {
   @ApiOk('The tracker after the move', deploymentCompleteExample)
   @ApiBadRequest(
     'Only confirmed bookings can be deployed',
+    'This booking is awaiting payment. The campaign can start once the customer has paid',
     'Add at least one campaign image before going live',
     'This campaign has already expired',
     'This campaign was just updated by someone else. Reload and try again',
@@ -242,7 +244,7 @@ export class AdminOrderController {
   @ApiOperation({
     summary: "Move a confirmed booking's campaign to another deployment stage",
     description:
-      "Stages: AWAITING_DEPLOYMENT (Production Ongoing), DISPATCH_TO_SITE, INSTALLATION_ONGOING, LIVE, MONITORING (Monitoring / Compliance), COMPLETED (Expired). For the tracker's Complete button use POST .../deployment/complete instead; this route is for corrections. Any stage may be set, so mistakes can be corrected, except that LIVE (Go Live on the Campaign Report) needs at least one campaign image. 400 if the booking is not CONFIRMED, 404 if it does not exist.",
+      "Stages: AWAITING_DEPLOYMENT (Production Ongoing), DISPATCH_TO_SITE, INSTALLATION_ONGOING, LIVE, MONITORING (Monitoring / Compliance), COMPLETED (Expired). For the tracker's Complete button use POST .../deployment/complete instead; this route is for corrections. Any stage may be set, so mistakes can be corrected, except that LIVE (Go Live on the Campaign Report) needs at least one campaign image. 400 if the booking is not CONFIRMED or its order is not paid, 404 if it does not exist.",
   })
   @ApiAdminOnly()
   @ApiParam({
@@ -252,6 +254,7 @@ export class AdminOrderController {
   @ApiOk('The updated booking', bookingDocumentExample)
   @ApiBadRequest(
     'Only confirmed bookings can be deployed',
+    'This booking is awaiting payment. The campaign can start once the customer has paid',
     'Add at least one campaign image before going live',
     'Invalid booking id',
   )
@@ -401,7 +404,7 @@ export class AdminOrderController {
   @ApiOperation({
     summary: 'One booking, for the eye icon',
     description:
-      "The booking with its customer, board (signed photo links; board.partnerId is the Media Partner ID and board.mediaPartnerId the partner's account _id for its link to GET /media-partners/admins/{id}/registration, null when the code is unassigned or the partner deleted), the order's brand details, artwork (signed links), payment and the order's other bookings. 404 if it does not exist.\n\n**Campaign deployment tracker:** deploymentTracker. available false: show \"Deployment tracking not available yet\" (booking not confirmed). Otherwise stages lists the stages reached, oldest first, each with label, date (when reached; null for campaigns deployed before dates were kept) and state: COMPLETED (show Completed) or CURRENT (show its action button). action: COMPLETE (Complete: POST /orders/admins/bookings/{id}/deployment/complete) or GIVE_REPORT (Give report at Live: open the Campaign Report page). When blockedReason is set (going Live needs a campaign image), disable Complete and show it. Expired is the last stage: no button. A campaign also becomes Expired on its own, within the hour after its end date passes, from whatever stage it is at; stages it skipped are then left out.\n\n**Payment Information card:** payment.status (Payment Status), payment.method (Payment Method: CARD, BANK_TRANSFER, BANK, USSD, MOBILE_MONEY, QR or OTHER) and payment.transactionId (Transaction ID, e.g. TXN-12345678) come from the order's Paystack payment: the paid one, else the latest attempt. method and transactionId are null until the customer opens a payment link; method also stays null until Paystack confirms how they paid. Subtotal, VAT and total are on order.",
+      'The booking with its customer, board (signed photo links; board.partnerId is the Media Partner ID and board.mediaPartnerId the partner\'s account _id for its link to GET /media-partners/admins/{id}/registration, null when the code is unassigned or the partner deleted), the order\'s brand details, artwork (signed links), payment and the order\'s other bookings. 404 if it does not exist.\n\n**Campaign deployment tracker:** deploymentTracker. available false: show "Deployment tracking not available yet" (booking not confirmed). Otherwise stages lists the stages reached, oldest first, each with label, date (when reached; null for campaigns deployed before dates were kept) and state: COMPLETED (show Completed) or CURRENT (show its action button). action: COMPLETE (Complete: POST /orders/admins/bookings/{id}/deployment/complete) or GIVE_REPORT (Give report at Live: open the Campaign Report page). When blockedReason is set (going Live needs a campaign image), disable Complete and show it. While payment.status is AWAITING_PAYMENT or REFUNDED (Pay Later orders not paid yet included), also disable Complete and the CONFIRMED option of the Booking Status dropdown, and show "Awaiting payment": the server refuses both with 400 until the order is paid. Expired is the last stage: no button. A campaign also becomes Expired on its own, within the hour after its end date passes, from whatever stage it is at; stages it skipped are then left out.\n\n**Payment Information card:** payment.status (Payment Status), payment.method (Payment Method: CARD, BANK_TRANSFER, BANK, USSD, MOBILE_MONEY, QR or OTHER) and payment.transactionId (Transaction ID, e.g. TXN-12345678) come from the order\'s Paystack payment: the paid one, else the latest attempt. method and transactionId are null until the customer opens a payment link; method also stays null until Paystack confirms how they paid. Subtotal, VAT and total are on order.',
   })
   @ApiAdminOnly()
   @ApiParam({

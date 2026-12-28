@@ -1,7 +1,9 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsArray,
   IsDateString,
+  IsIn,
   IsInt,
   IsMongoId,
   IsOptional,
@@ -28,8 +30,46 @@ class Paging {
   page: number = 1;
 }
 
-/** A customer's own watch list. */
-export class MyWatchesDto extends Paging {}
+export const WATCH_AVAILABILITY = ['available', 'unavailable'] as const;
+export type WatchAvailability = (typeof WATCH_AVAILABILITY)[number];
+
+/** My Watchlist: Search and the Availability and Board Type filters. */
+export class MyWatchesDto extends Paging {
+  @ApiPropertyOptional({
+    example: 'Lekki',
+    description:
+      "A watched board's name, type, address, city or state (part of it, any case)",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+
+  @ApiPropertyOptional({
+    enum: WATCH_AVAILABILITY,
+    description:
+      'Availability filter. available: can be booked now (the Available pill, Book billboard on); unavailable: everything else. Leave out for both.',
+  })
+  @IsOptional()
+  @IsIn(WATCH_AVAILABILITY)
+  availability?: WatchAvailability;
+
+  @ApiPropertyOptional({
+    isArray: true,
+    type: String,
+    example: ['LED Billboard'],
+    description:
+      'Board Type filter: one or more media types, e.g. mediaTypes=LED Billboard&mediaTypes=Static Billboard (options: boardTypes from GET /watch-boards/me/stats)',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? [value] : value,
+  )
+  @IsArray()
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  mediaTypes?: string[];
+}
 
 /** The Watch Boards table: Search and the Billboard / Location / Date filters. */
 export class WatchListDto extends Paging {

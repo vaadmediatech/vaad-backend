@@ -26,6 +26,8 @@ import {
 } from '@app/util/swagger/api-docs.decorators';
 import {
   myWatchesExample,
+  myWatchStatsEmptyExample,
+  myWatchStatsExample,
   unwatchExample,
   watchAvailableStateExample,
   watchStateExample,
@@ -57,13 +59,41 @@ const BOARD_PARAM = {
 export class WatchBoardController {
   constructor(private readonly service: WatchBoardService) {}
 
+  @Get('me/stats')
+  @ApiOperation({
+    summary: 'My Watchlist cards',
+    description:
+      'Customer only. totalSaved: boards on the watch list; available: can be booked now; unavailable: the rest (not free yet, reserved, live, or no longer open for booking). Boards deleted since are not counted. boardTypes: the media types on the list, for the Board Type filter. All 0 is the empty state ("No saved billboards found").',
+  })
+  @ApiOkExamples('The three cards', {
+    some: { summary: 'Boards saved', value: myWatchStatsExample },
+    empty: { summary: 'Nothing saved', value: myWatchStatsEmptyExample },
+  })
+  myStats(@Token() token: TokenDto) {
+    this.requireCustomer(token);
+    return this.service.myStats(token.identifier);
+  }
+
   @Get('me')
   @ApiOperation({
-    summary: 'My watch list (paged)',
+    summary: 'Watched Billboards (paged)',
     description:
-      'Customer only. The boards the customer watches, newest first, each as on the board page (status, availableInDays, bookable, signed photos). billboard is null if the board was deleted.',
+      'Customer only. The boards the customer watches, newest first, each as on the board page (status, availableInDays, bookable, currentPrice, signed photos). available is the pill: true shows Available and turns Book billboard on; false shows Unavailable and disables it. Filters: search (name, type, address, city, state), availability (available | unavailable) and mediaTypes (Board Type). Remove opens the confirm dialog, then DELETE /watch-boards/{billboardId}. Boards deleted since are left out. An empty first page with no filters is "No saved billboards found".',
   })
-  @ApiOk('One page of watched boards', myWatchesExample)
+  @ApiOkExamples('One page of watched boards', {
+    some: { summary: 'Boards saved', value: myWatchesExample },
+    empty: {
+      summary: 'No saved billboards found',
+      value: {
+        count: 0,
+        limit: 10,
+        totalPages: 0,
+        currentPage: 1,
+        nextPage: null,
+        foundItems: [],
+      },
+    },
+  })
   @ApiBadRequest()
   mine(@Token() token: TokenDto, @Query() dto: MyWatchesDto) {
     this.requireCustomer(token);
@@ -119,9 +149,9 @@ export class WatchBoardController {
 
   @Delete(':billboardId')
   @ApiOperation({
-    summary: 'Stop watching a board',
+    summary: 'Stop watching a board (Remove from Watchlist)',
     description:
-      'Customer only. The board leaves their watch list and no availability email goes out for it. Not watching it already is not an error. Watching it again later starts a new watch.',
+      'Customer only. Yes, Remove in the Remove from Watchlist dialog. The board leaves their watch list and no availability email goes out for it. Not watching it already is not an error. Watching it again later starts a new watch.',
   })
   @ApiParam(BOARD_PARAM)
   @ApiOk('The customer no longer watches the board', unwatchExample)

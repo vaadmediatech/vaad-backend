@@ -7,7 +7,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Order } from '../schema/order.schema';
 import { Model, Types } from 'mongoose';
-import { PaymentService } from './payment.service';
+import { PaymentService, type PaymentUrls } from './payment.service';
 import { PaymentStatusEnum, PaymentType } from '../enum/payment.enum';
 import {
   CancelBookingDTO,
@@ -20,12 +20,17 @@ import {
   paymentTotals,
   placeOf,
   roundMoney,
+  TIME_ZONE,
 } from './booking-pricing';
 import { BillboardService } from 'src/billboard/service/billboard.service';
+import { BillBoardApprovalEnum } from 'src/billboard/enum/billboard.enum';
+import { boardSize } from './admin-booking.service';
 import { Booking } from '../schema/booking.schema';
 import { DateTime } from 'luxon';
 import {
+  BookingCancellationReasonEnum,
   BookingPeriodEnum,
+  CancelledByEnum,
   DeploymentStatusEnum,
   OrderStatusEnum,
   UNPAID_BOOKING_STATUSES,
@@ -45,6 +50,20 @@ import {
 
 /** Board fields shown with an order: what the summary pages need, nothing internal. */
 const ORDER_BOARD_FIELDS = 'mediaType productType locationAddress city state';
+
+/** Confirming, and moving a campaign on, need the order to be paid. */
+export const BOOKING_AWAITING_PAYMENT =
+  'This booking is awaiting payment. It can be confirmed once the customer has paid';
+export const CONFIRMED_CANCEL_BY_SUPPORT =
+  'This booking is confirmed. Contact support to cancel it';
+
+export const RENEWAL_NEEDS_CONFIRMED =
+  'Only a confirmed campaign can be renewed';
+export const RENEWAL_ALREADY_REQUESTED =
+  'You have already asked to renew this campaign';
+
+export const CAMPAIGN_AWAITING_PAYMENT =
+  'This booking is awaiting payment. The campaign can start once the customer has paid';
 
 /** Booking fields kept for the platform, never shown to the customer. */
 const HIDDEN_BOOKING_FIELDS = [
@@ -114,6 +133,33 @@ export class OrderService {
       .populate('user')
       .populate('order')
       .exec();
+  }
+
+  /**
+   * The admin deployment routes: a campaign cannot start or move on while
+   * its order is unpaid (bookings confirmed before payment was required).
+   * 404 for a missing booking.
+   */
+  async assertBookingPaid(bookingId: string) {
+    if (!Types.ObjectId.isValid(bookingId)) {
+      throw new BadRequestException('Invalid booking id');
+    }
+    const booking = await this.BookingModel.findById(bookingId)
+      .select('order')
+      .lean()
+      .orFail(new NotFoundException('Booking not found'))
+      .exec();
+    await this.assertOrderPaid(booking.order, CAMPAIGN_AWAITING_PAYMENT);
+  }
+
+  /** 400 with message unless the order has been paid. */
+  private async assertOrderPaid(orderId: unknown, message: string) {
+    const order = orderId
+      ? await this.OrderModel.findById(orderId).select('status').lean().exec()
+      : null;
+    if (order?.status !== PaymentStatusEnum.COMPLETED) {
+      throw new BadRequestException(message);
+    }
   }
 
   /** Move a confirmed booking to another deployment stage. */
@@ -210,6 +256,7 @@ export class OrderService {
     }
 
     if (status === OrderStatusEnum.CONFIRMED) {
+      await this.assertOrderPaid(booking.order, BOOKING_AWAITING_PAYMENT);
       await this.assertNotAlreadyBooked([
         {
           billboardId: String(booking.populated('billboard') ?? ''),
@@ -297,12 +344,272 @@ export class OrderService {
     if (adminId && Types.ObjectId.isValid(adminId)) {
       extra.cancelledBy = new Types.ObjectId(adminId);
     }
+    extra.cancelledByRole = CancelledByEnum.ADMIN;
 
     return this.updateBookingStatus(
       bookingId,
       OrderStatusEnum.CANCELLED,
       extra,
     );
+  }
+
+  /**
+   * My Bookings > Cancel Booking. A customer can cancel their own booking
+   * until it is confirmed (a confirmed campaign goes through support). The
+   * board is freed as with an admin cancel, and the team is notified; a
+   * paid order is not refunded here (refunds go through Transactions).
+   */
+  async cancelByCustomer(
+    bookingId: string,
+    userId: string,
+    {
+      reason = BookingCancellationReasonEnum.CUSTOMER_REQUESTED,
+      note,
+    }: { reason?: BookingCancellationReasonEnum; note?: string } = {},
+  ) {
+    if (!Types.ObjectId.isValid(bookingId)) {
+      throw new NotFoundException('Booking not found');
+    }
+    const booking = await this.BookingModel.findOne({
+      _id: bookingId,
+      user: String(userId),
+    })
+      .select('status')
+      .lean()
+      .orFail(new NotFoundException('Booking not found'))
+      .exec();
+    if (booking.status === OrderStatusEnum.CANCELLED) {
+      throw new BadRequestException('This booking is already cancelled');
+    }
+    if (booking.status === OrderStatusEnum.CONFIRMED) {
+      throw new BadRequestException(CONFIRMED_CANCEL_BY_SUPPORT);
+    }
+
+    const extra: Partial<Booking> = {
+      cancellationReason: reason,
+      cancelledAt: new Date(),
+      cancelledByRole: CancelledByEnum.CUSTOMER,
+    };
+    const trimmed = note?.trim();
+    if (trimmed) extra.cancellationNote = trimmed;
+
+    return this.updateBookingStatus(
+      bookingId,
+      OrderStatusEnum.CANCELLED,
+      extra,
+    );
+  }
+
+  /**
+   * Renew Campaign: the board card, the renewal dates and the Renewal Cost
+   * Estimate for durationInMonths, at today's price and checkout fee. An
+   * estimate only: it does not check the dates are free (the team does,
+   * and Submit Renewal Request checks again). pendingRenewal is the renewal
+   * already asked for, if any.
+   */
+  async renewalEstimate(
+    userId: string,
+    bookingId: string,
+    durationInMonths: number,
+    now = new Date(),
+  ) {
+    const source = await this.renewalSource(userId, bookingId);
+    const [found] = await this.billboardService.getBillboardsByIds([
+      (source.billboard as unknown as Types.ObjectId).toString(),
+    ]);
+    if (!found) throw new NotFoundException('Billboard not found');
+    const [board] = await this.billboardService.presentBoards([found], now);
+
+    const currentEnd =
+      source.endDate ??
+      endDateOf(source.startDate, source.durationInMonths ?? 0);
+    const startDate = this.renewalStart(currentEnd, now);
+    const start = DateTime.fromISO(startDate, { zone: TIME_ZONE }).toJSDate();
+    const pricePerMonth = board.currentPrice;
+    const pending = await this.pendingRenewal(source._id);
+
+    return {
+      bookingId: source._id,
+      reference: source.reference,
+      board: {
+        billboardId: board._id,
+        name: board.productType || board.mediaType || 'Billboard',
+        mediaType: board.mediaType ?? null,
+        size: boardSize(board),
+        location: placeOf(board.locationAddress, board.state),
+        photo: board.photos[0] ?? null,
+        pricePerMonth,
+      },
+      currentEndDate: currentEnd,
+      expiresInDays: Math.max(
+        0,
+        Math.ceil((currentEnd.getTime() - now.getTime()) / (24 * 3600 * 1000)),
+      ),
+      renewal: {
+        startDate,
+        endDate: endDateOf(start, durationInMonths),
+        durationInMonths,
+      },
+      estimate: {
+        pricePerMonth,
+        durationInMonths,
+        ...paymentTotals(
+          [roundMoney(pricePerMonth * durationInMonths)],
+          await this.pricing.checkoutFee(),
+        ),
+      },
+      pendingRenewal: pending,
+    };
+  }
+
+  /**
+   * Submit Renewal Request: books the same board again from the day the
+   * campaign ends (today if it has ended), for durationInMonths, as a Pay
+   * Later order with the campaign's brand details and artwork. The new
+   * booking is PENDING and marked as a renewal of this one: the team checks
+   * availability with the media partner and confirms it once it is paid
+   * (POST /orders/{orderId}/pay). One open renewal per campaign.
+   */
+  async requestRenewal(
+    userId: string,
+    email: string,
+    bookingId: string,
+    durationInMonths: number,
+    now = new Date(),
+  ) {
+    const source = await this.renewalSource(userId, bookingId);
+    if (await this.pendingRenewal(source._id)) {
+      throw new BadRequestException(RENEWAL_ALREADY_REQUESTED);
+    }
+    const order = source.order;
+    const currentEnd =
+      source.endDate ??
+      endDateOf(source.startDate, source.durationInMonths ?? 0);
+    const startDate = this.renewalStart(currentEnd, now);
+
+    const saved = await this.initiateOrderPayment(
+      userId,
+      {
+        orderItems: [
+          {
+            billboardId: (
+              source.billboard as unknown as Types.ObjectId
+            ).toString(),
+            durationInMonths,
+            startDate: startDate as unknown as Date,
+          },
+        ],
+        brandName: order?.brandName ?? '',
+        industry: order?.industry ?? '',
+        campaignObjective: order?.campaignObjective ?? '',
+        additionalInfo: order?.additionalInfo,
+        documents: order?.documents ?? [],
+        paymentType: PaymentType.PAY_LATER,
+        // Accepted when the campaign was first booked.
+        acceptTermsAndConditions: true,
+      },
+      email,
+      source._id,
+    );
+    const json = saved as unknown as {
+      _id: Types.ObjectId;
+      bookingRef?: string;
+      totalAmount: number;
+      bookings: {
+        _id: Types.ObjectId;
+        reference: string;
+        status: string;
+        startDate: Date;
+        endDate?: Date;
+        durationInMonths: number;
+      }[];
+    };
+    const booking = json.bookings[0];
+    return {
+      orderId: json._id,
+      bookingRef: json.bookingRef ?? null,
+      bookingId: booking?._id ?? null,
+      reference: booking?.reference ?? null,
+      bookingStatus: booking?.status ?? OrderStatusEnum.PENDING,
+      renewedFrom: source._id,
+      currentEndDate: currentEnd,
+      startDate: booking?.startDate ?? null,
+      endDate: booking?.endDate ?? null,
+      durationInMonths,
+      totalAmount: json.totalAmount,
+    };
+  }
+
+  /** The campaign to renew: the customer's own confirmed booking. */
+  private async renewalSource(userId: string, bookingId: string) {
+    if (!Types.ObjectId.isValid(bookingId)) {
+      throw new NotFoundException('Booking not found');
+    }
+    const booking = await this.BookingModel.findOne({
+      _id: bookingId,
+      user: String(userId),
+    })
+      .select(
+        'reference status billboard startDate endDate durationInMonths order',
+      )
+      .populate<{
+        order: {
+          brandName?: string;
+          industry?: string;
+          campaignObjective?: string;
+          additionalInfo?: string;
+          documents?: string[];
+        } | null;
+      }>(
+        'order',
+        'brandName industry campaignObjective additionalInfo documents',
+      )
+      .lean<
+        Omit<Booking, 'order'> & {
+          _id: Types.ObjectId;
+          order: {
+            brandName?: string;
+            industry?: string;
+            campaignObjective?: string;
+            additionalInfo?: string;
+            documents?: string[];
+          } | null;
+        }
+      >()
+      .exec();
+    if (!booking) throw new NotFoundException('Booking not found');
+    if (booking.status !== OrderStatusEnum.CONFIRMED || !booking.billboard) {
+      throw new BadRequestException(RENEWAL_NEEDS_CONFIRMED);
+    }
+    return booking;
+  }
+
+  /** The first day of a renewal: when the campaign ends, or today. */
+  private renewalStart(currentEnd: Date, now: Date) {
+    const endDay = lagosDay(currentEnd) as string;
+    const today = lagosDay(now) as string;
+    return endDay > today ? endDay : today;
+  }
+
+  /** The renewal of this campaign still open (not cancelled), if any. */
+  private async pendingRenewal(bookingId: Types.ObjectId) {
+    const open = await this.BookingModel.findOne({
+      renewedFrom: bookingId,
+      status: { $ne: OrderStatusEnum.CANCELLED },
+    })
+      .select('reference status startDate durationInMonths order')
+      .lean()
+      .exec();
+    return open
+      ? {
+          bookingId: open._id,
+          reference: open.reference,
+          bookingStatus: open.status,
+          startDate: open.startDate ?? null,
+          durationInMonths: open.durationInMonths ?? null,
+          orderId: open.order ?? null,
+        }
+      : null;
   }
 
   async getBookingTotals(period: BookingPeriodEnum = BookingPeriodEnum.WEEK) {
@@ -431,7 +738,11 @@ export class OrderService {
    * getBookingSummary with what placing the order also needs: each board's
    * normal price (for the commission) and its Media Partner ID code.
    */
-  private async priceOrder(orderItems: OrderItemDTO[], now = new Date()) {
+  private async priceOrder(
+    orderItems: OrderItemDTO[],
+    now = new Date(),
+    renewal = false,
+  ) {
     const ids = orderItems.map((item) => item.billboardId);
     if (new Set(ids).size !== ids.length) {
       throw new BadRequestException('Each board can only be booked once');
@@ -452,7 +763,15 @@ export class OrderService {
       }
 
       const name = board.productType || board.mediaType || 'Billboard';
-      if (!board.bookable) {
+      // A renewal books the board the customer is on now, so it only needs
+      // the board to be open for booking; the dates are checked below.
+      if (renewal) {
+        if (board.approvalStatus !== BillBoardApprovalEnum.Approved) {
+          throw new BadRequestException(
+            `${name}: This board is not open for booking`,
+          );
+        }
+      } else if (!board.bookable) {
         throw new BadRequestException(`${name}: ${board.unavailableReason}`);
       }
       if (!item.startDate) {
@@ -593,10 +912,22 @@ export class OrderService {
 
   async initiateOrderPayment(
     userId: string,
-    { orderItems, ...createOrderDto }: CreateOrderPaymentDTO,
+    // The URLs only go to Paystack; they are not saved with the order.
+    {
+      orderItems,
+      redirect_url,
+      cancel_url,
+      ...createOrderDto
+    }: CreateOrderPaymentDTO,
     email: string,
+    // Set by Renew Campaign: the campaign the new booking renews.
+    renewedFrom?: Types.ObjectId,
   ) {
-    const summary = await this.priceOrder(orderItems);
+    const summary = await this.priceOrder(
+      orderItems,
+      new Date(),
+      !!renewedFrom,
+    );
     const billboardIds = summary.items.map((line) => line.billboardId);
     const commissions = await this.commissionsOf(summary.items);
 
@@ -628,7 +959,8 @@ export class OrderService {
           ...commissions[index],
           // Unknown partner: leave the field out rather than store null.
           mediaPartner: commissions[index].mediaPartner ?? undefined,
-          renewal: bookedBefore.has(line.billboardId),
+          renewal: !!renewedFrom || bookedBefore.has(line.billboardId),
+          ...(renewedFrom ? { renewedFrom } : {}),
           user: userId,
           order: oderId,
         })),
@@ -661,6 +993,7 @@ export class OrderService {
           email,
           order.totalAmount,
           order.paymentReference,
+          { redirect_url, cancel_url },
         );
       }
       order.status = PaymentStatusEnum.PENDING;
@@ -717,7 +1050,12 @@ export class OrderService {
    * for its dates (first to pay wins), then creates a Paystack link for the
    * amount saved with the booking. Returns { paymentLink, paymentReference }.
    */
-  async resumePayment(id: string, userId: string, email: string) {
+  async resumePayment(
+    id: string,
+    userId: string,
+    email: string,
+    urls: PaymentUrls = {},
+  ) {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException('Order not found');
     }
@@ -763,6 +1101,7 @@ export class OrderService {
       email,
       order.totalAmount,
       order.paymentReference,
+      urls,
     );
     await order.save();
     await this.transactionService.start({

@@ -321,6 +321,33 @@ describe('AdminBookingService.getOne', () => {
     });
   });
 
+  it.each([
+    ['CUSTOMER', 'CUSTOMER'],
+    // Cancelled before the role was kept: only admins could cancel then.
+    [undefined, 'ADMIN'],
+  ])('says who cancelled (%s -> %s)', async (role, expected) => {
+    const { service, bookings } = build();
+    bookings.findById.mockReturnValue({
+      populate: jest.fn().mockReturnThis(),
+      lean: () =>
+        exec({
+          _id: new Types.ObjectId(),
+          reference: 'ORD-1',
+          status: OrderStatusEnum.CANCELLED,
+          cancelledAt: now,
+          cancellationReason: 'CUSTOMER_REQUESTED',
+          ...(role ? { cancelledByRole: role } : {}),
+          user: null,
+          billboard: null,
+          order: null,
+        }),
+    });
+
+    const booking = await service.getOne(String(new Types.ObjectId()), now);
+
+    expect(booking.cancellation?.cancelledByRole).toBe(expected);
+  });
+
   it('shows the paid transaction as Payment Method and Transaction ID', async () => {
     const { service, bookings, transactions } = build();
     const paidAt = new Date('2026-12-10T10:00:00Z');

@@ -22,6 +22,7 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  IsUrl,
 } from 'class-validator';
 
 export class OrderItemDTO {
@@ -47,7 +48,31 @@ export class OrderItemDTO {
   startDate: Date;
 }
 
-export class CreateOrderPaymentDTO {
+/**
+ * Where Paystack sends the customer after checkout. Both must be pages on
+ * our frontends (CORS_ALLOWED_ORIGINS).
+ */
+export class PaymentUrlsDTO {
+  @ApiPropertyOptional({
+    example: 'https://app.vaad.ng/payment/callback',
+    description:
+      "Where Paystack sends the customer after paying (Paystack's callback_url). Paystack adds ?reference=...&trxref=...; call GET /payments/verify?reference=<reference> from that page. Defaults to PAYSTACK_CALLBACK_URL. Must be a page on one of our frontends.",
+  })
+  @IsOptional()
+  @IsUrl({ protocols: ['http', 'https'], require_tld: false })
+  redirect_url?: string;
+
+  @ApiPropertyOptional({
+    example: 'https://app.vaad.ng/checkout',
+    description:
+      'Where Paystack sends the customer if they cancel on the checkout page (sent as metadata.cancel_action). Without it Paystack shows no way back. Must be a page on one of our frontends.',
+  })
+  @IsOptional()
+  @IsUrl({ protocols: ['http', 'https'], require_tld: false })
+  cancel_url?: string;
+}
+
+export class CreateOrderPaymentDTO extends PaymentUrlsDTO {
   @ApiProperty({ type: [OrderItemDTO] })
   @IsArray()
   @IsNotEmpty()

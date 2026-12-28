@@ -224,3 +224,19 @@ export const pendingBoardExample = {
   approvalStatus: 'Pending',
   description: 'Faces outbound traffic at the junction',
 };
+
+/** Frequently Booked Boards: most booked first. */
+export const frequentlyBookedExample = {
+  boards: [
+    { ...presentedBoardExample, favorite: false, bookingCount: 14 },
+    {
+      ...presentedBoardExample,
+      favorite: true,
+      bookingCount: 9,
+      status: 'unavailable',
+      availableInDays: 12,
+      bookable: false,
+      unavailableReason: 'This board is not available yet',
+    },
+  ],
+};

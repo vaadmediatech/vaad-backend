@@ -239,7 +239,23 @@ export class FileService {
     });
   }
 
-  private async toReadableUrl(url: string): Promise<string> {
+  /**
+   * Like toReadableUrls, but each link makes the browser download the file
+   * (saved as the matching name; unsafe characters are dropped).
+   */
+  toDownloadUrls(urls: string[] = [], names: string[] = []): Promise<string[]> {
+    return Promise.all(
+      urls.map((url, index) => {
+        const name = (names[index] ?? '').replace(/[^A-Za-z0-9._-]/g, '');
+        return this.toReadableUrl(url, name || 'download');
+      }),
+    );
+  }
+
+  private async toReadableUrl(
+    url: string,
+    downloadName?: string,
+  ): Promise<string> {
     const key = this.keyFromBucketUrl(url);
     if (!key) return url;
 
@@ -248,6 +264,7 @@ export class FileService {
         this.bucketName,
         key,
         READ_URL_TTL_SECONDS,
+        downloadName,
       );
     } catch (error) {
       this.logger.warn(`Couldn't sign a read URL for "${key}": ${error}`);

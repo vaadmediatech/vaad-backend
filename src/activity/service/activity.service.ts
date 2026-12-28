@@ -10,6 +10,12 @@ import {
 } from '../enum/activity.enum';
 import { Activity } from '../schema/activity.schema';
 import { currentAdminId } from 'src/admin/admin-context';
+import { NOTIFICATION_SECTIONS } from 'src/notification/enum/admin-notification.enum';
+import { AdminNotification } from 'src/notification/schema/admin-notification.schema';
+import { USER_NOTIFICATION_CATEGORIES } from 'src/notification/enum/user-notification.enum';
+import { customerNotificationOf } from 'src/notification/enum/user-notification.from-activity';
+import { UserNotification } from 'src/notification/schema/user-notification.schema';
+import { Order } from 'src/order/schema/order.schema';
 
 type Id = string | Types.ObjectId;
 
@@ -34,6 +40,11 @@ export class ActivityService {
   constructor(
     @InjectModel(Activity.name) private readonly activities: Model<Activity>,
     @InjectModel(User.name) private readonly users: Model<User>,
+    @InjectModel(AdminNotification.name)
+    private readonly notifications: Model<AdminNotification>,
+    @InjectModel(UserNotification.name)
+    private readonly userNotifications: Model<UserNotification>,
+    @InjectModel(Order.name) private readonly orders: Model<Order>,
   ) {}
 
   /**
@@ -61,9 +72,65 @@ export class ActivityService {
         subDescription,
         category: ACTIVITY_TYPES[activity.type].category,
       });
+      // A team member's own action needs no notification: they know.
+      if (!adminId) await this.notify(activity, subDescription);
+      // The customer it concerns hears about it, whoever caused it.
+      if (activity.actor) await this.notifyCustomer(activity);
     } catch (error) {
       this.logger.error(
         `Could not record ${activity.type} activity`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+  }
+
+  /** The admin notification for an activity a customer, partner or the system caused. */
+  private async notify(activity: RecordActivity, subMessage?: string) {
+    try {
+      await this.notifications.create({
+        type: activity.type,
+        section: NOTIFICATION_SECTIONS[activity.type],
+        title: ACTIVITY_TYPES[activity.type].title,
+        message: activity.description,
+        subMessage,
+        entityType: activity.entityType,
+        entityId: activity.entityId,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Could not notify admins of ${activity.type}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+  }
+
+  /** The customer's own notification (bell, Recent Activity), if it is for them. */
+  private async notifyCustomer(activity: RecordActivity) {
+    try {
+      let paid: { amount?: number; bookingRef?: string } | undefined;
+      if (
+        activity.type === ActivityTypeEnum.PAYMENT_RECEIVED &&
+        activity.entityType === ActivityEntityEnum.ORDER
+      ) {
+        const order = await this.orders
+          .findById(activity.entityId)
+          .select('totalAmount bookingRef')
+          .lean()
+          .exec();
+        paid = { amount: order?.totalAmount, bookingRef: order?.bookingRef };
+      }
+      const text = customerNotificationOf(activity, paid);
+      if (!text) return;
+      await this.userNotifications.create({
+        ...text,
+        user: activity.actor,
+        category: USER_NOTIFICATION_CATEGORIES[text.type],
+        entityType: activity.entityType,
+        entityId: activity.entityId,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Could not notify the customer of ${activity.type}`,
         error instanceof Error ? error.stack : String(error),
       );
     }

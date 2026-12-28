@@ -39,6 +39,10 @@ export class User {
   @Prop({ required: true })
   phoneNumber: string;
 
+  /** Settings > Personal Information photo (a stored upload URL). */
+  @Prop({ type: String })
+  avatarUrl?: string;
+
   @Prop({
     type: String,
     enum: UserStatusEnum,
