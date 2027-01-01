@@ -75,14 +75,17 @@ export class UserNotificationService {
       throw new NotFoundException('Notification not found');
     }
     const me = this.id(userId);
+    const mine = { _id: new Types.ObjectId(id), user: me };
+    // Only an unread one changes, so readAt keeps the first time it was read.
+    // (No pipeline update: Mongoose 9 refuses those without updatePipeline.)
     const result = await this.notifications
       .updateOne(
-        { _id: new Types.ObjectId(id), user: me },
-        [{ $set: { readAt: { $ifNull: ['$readAt', '$$NOW'] } } }],
+        { ...mine, readAt: null },
+        { $set: { readAt: new Date() } },
         { timestamps: false },
       )
       .exec();
-    if (!result.matchedCount) {
+    if (!result.matchedCount && !(await this.notifications.exists(mine))) {
       throw new NotFoundException('Notification not found');
     }
     return { unreadCount: await this.count(me) };
